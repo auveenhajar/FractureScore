@@ -839,6 +839,9 @@ header,
 body:not(.surgeon) header {
   padding-top: calc(16px + env(safe-area-inset-top));
 }
+body:not(.surgeon, .auth-screen) main {
+  padding-bottom: 16px;
+}
 .na-total {
   color: #b42335 !important;
 }
