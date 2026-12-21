@@ -139,14 +139,6 @@ main {
   padding: 14px;
   margin: 14px 0;
 }
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 14px 18px;
-}
 .section-head {
   display: flex;
   align-items: center;
@@ -232,22 +224,42 @@ textarea {
   resize: vertical;
 }
 
-.tabs {
+.dashboard-jump {
   display: flex;
-  gap: 8px;
+  gap: 4px 8px;
   flex-wrap: wrap;
-  margin: 0 0 14px;
+  margin-bottom: 20px;
 }
-.tab {
-  background: #fff;
-  border: 1px solid var(--admin-border);
+.dashboard-jump a {
+  color: var(--admin-brand);
+  border-radius: 8px;
+  padding: 9px 12px;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 650;
+}
+.dashboard-jump a:hover,
+.dashboard-jump a:focus-visible {
+  background: #ecdce0;
+  text-decoration: underline;
+}
+.panel {
+  scroll-margin-top: 16px;
+}
+button.header-signout {
+  background: #ffffff12;
+  border: 1px solid #ffffff55;
   border-radius: 999px;
-  padding: 8px 14px;
-}
-.tab.active {
-  background: var(--admin-brand);
-  border-color: var(--admin-brand);
+  padding: 8px 16px;
   color: #fff;
+  font-size: 13px;
+  font-weight: 650;
+}
+button.header-signout:hover {
+  background: #ffffff25;
+}
+button.header-signout:focus-visible {
+  outline-color: #fff;
 }
 
 .form-grid {

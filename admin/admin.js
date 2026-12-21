@@ -1589,7 +1589,6 @@
         restoreInFlight: false,
         token: "",
         pendingOneTimeToken: "",
-        activePanel: "panel-inventory",
         loaded: {
           inventory: false,
           encounters: false,
@@ -1660,11 +1659,7 @@
         prodLoginBtn: byId("prodLoginBtn"),
         prodLoginStatus: byId("prodLoginStatus"),
         consoleView: byId("consoleView"),
-        connectionInfo: byId("connectionInfo"),
-        connectionDetail: byId("connectionDetail"),
-        refreshAllBtn: byId("refreshAllBtn"),
         disconnectBtn: byId("disconnectBtn"),
-        globalStatus: byId("globalStatus"),
         inventoryStatus: byId("inventoryStatus"),
         inventoryContent: byId("inventoryContent"),
         refreshInventoryBtn: byId("refreshInventoryBtn"),
@@ -1760,8 +1755,6 @@
         exportSummary: byId("exportSummary"),
       };
 
-      const tabs = Array.from(document.querySelectorAll(".tab"));
-      const panels = Array.from(document.querySelectorAll(".panel"));
 
       function h(tag, props) {
         const node = document.createElement(tag);
@@ -2463,6 +2456,7 @@
 
       function showSession(message, kind) {
         els.consoleView.hidden = true;
+        els.disconnectBtn.hidden = true;
         els.sessionView.hidden = false;
         if (state.mode === "supabase") {
           // Drop staff-only announcements before announcing any sign-in guidance.
@@ -2501,7 +2495,6 @@
         clearNode(els.importResultContent);
         setStatus(els.importStatus, "", "");
         setStatus(els.patternStatus, "", "");
-        setStatus(els.globalStatus, "", "");
         clearNode(els.duplicateList);
         els.duplicateSummary.textContent = "";
         els.duplicatePanel.hidden = true;
@@ -2641,38 +2634,12 @@
         );
       }
 
-      function showPanel(panelId, skipLoad) {
-        state.activePanel = panelId;
-        for (const tab of tabs) {
-          const active = tab.dataset.panel === panelId;
-          tab.classList.toggle("active", active);
-          tab.setAttribute("aria-selected", active ? "true" : "false");
-        }
-        for (const panel of panels) {
-          panel.hidden = panel.id !== panelId;
-        }
-        if (skipLoad) {
-          return;
-        }
-        if (panelId === "panel-inventory") {
-          loadInventory();
-        } else if (panelId === "panel-settings") {
-          loadSettings();
-        } else if (panelId === "panel-progress") {
-          loadProgress();
-        } else if (panelId === "panel-encounters") {
-          loadEncounters();
-        } else if (panelId === "panel-reviewers") {
-          loadReviewers();
-        } else if (panelId === "panel-batch") {
-          invalidateBatchAfterLibraryChange(
-            "Returned to Batch panel — preview invalidated; run Preview again before generating."
-          );
-          loadBatches();
-          if (!state.loaded.reviewers) {
-            loadReviewers();
-          }
-        }
+      function loadDashboardSections() {
+        loadSettings();
+        loadProgress();
+        loadEncounters();
+        loadReviewers();
+        loadBatches();
       }
 
       // -- Inventory ------------------------------------------------------
@@ -5504,9 +5471,6 @@
         els.importLabelInput.placeholder = "synthetic library batch";
         els.readerIdInput.placeholder = "synthetic-surgeon-2";
         els.encEditMetadataInput.placeholder = "";
-        els.connectionInfo.textContent = "Connected";
-        els.connectionDetail.textContent =
-          "· synthetic fixture admin token held in memory only";
         els.disconnectBtn.textContent = "Disconnect & clear token";
         els.appSubtitle.textContent = "Staff admin console";
         try {
@@ -5539,8 +5503,6 @@
         els.importLabelInput.placeholder = "library import batch";
         els.readerIdInput.placeholder = "SYN-R1";
         els.encEditMetadataInput.placeholder = '{"site": "S01"}';
-        els.connectionInfo.textContent = "Signed in";
-        els.connectionDetail.textContent = "· production session held for this browser";
         els.disconnectBtn.textContent = "Sign out";
         els.appSubtitle.textContent = "Research Admin";
         els.reviewerTokenHeading.textContent = "One-time reviewer access key";
@@ -5632,12 +5594,11 @@
       function enterProductionConsole() {
         els.sessionView.hidden = true;
         els.consoleView.hidden = false;
+        els.disconnectBtn.hidden = false;
         state.sessionActive = true;
         setStatus(els.prodLoginStatus, "", "");
-        els.connectionInfo.textContent = "Signed in";
-        showPanel("panel-inventory", true);
-        loadSettings();
         loadInventory();
+        loadDashboardSections();
       }
 
       function productionSignIn(event) {
@@ -5762,41 +5723,6 @@
         );
       }
 
-      function refreshCurrentPanel() {
-        switch (state.activePanel) {
-          case "panel-inventory":
-            loadInventory();
-            break;
-          case "panel-settings":
-            loadSettings();
-            break;
-          case "panel-progress":
-            loadProgress();
-            break;
-          case "panel-import":
-            setStatus(
-              els.importStatus,
-              "Import form is never submitted automatically; review rows and click import.",
-              "info"
-            );
-            break;
-          case "panel-encounters":
-            loadEncounters();
-            break;
-          case "panel-reviewers":
-            loadReviewers();
-            break;
-          case "panel-batch":
-            loadBatches();
-            loadReviewers();
-            break;
-          case "panel-export":
-            break;
-          default:
-            break;
-        }
-      }
-
       function connect(event) {
         if (event) {
           event.preventDefault();
@@ -5849,6 +5775,7 @@
           }
           els.sessionView.hidden = true;
           els.consoleView.hidden = false;
+          els.disconnectBtn.hidden = false;
           setStatus(els.sessionStatus, "", "");
           state.loaded.inventory = true;
           renderInventory(result.payload);
@@ -5857,7 +5784,7 @@
             "Connected. Inventory loaded from synthetic backend.",
             "ok"
           );
-          showPanel("panel-inventory", true);
+          loadDashboardSections();
         });
       }
 
@@ -5868,12 +5795,6 @@
       els.sessionForm.addEventListener("submit", connect);
       els.prodLoginForm.addEventListener("submit", productionSignIn);
       els.disconnectBtn.addEventListener("click", disconnect);
-      els.refreshAllBtn.addEventListener("click", refreshCurrentPanel);
-      for (const tab of tabs) {
-        tab.addEventListener("click", function () {
-          showPanel(tab.dataset.panel);
-        });
-      }
       els.refreshInventoryBtn.addEventListener("click", function () {
         loadInventory();
       });
@@ -5957,6 +5878,9 @@
       els.previewBatchBtn.addEventListener("click", previewBatch);
       els.generateBatchBtn.addEventListener("click", generateBatch);
       els.refreshBatchesBtn.addEventListener("click", function () {
+        invalidateBatchAfterLibraryChange(
+          "Batches refreshed — preview invalidated; run Preview again before generating."
+        );
         loadBatches();
       });
       els.exportScopeSelect.addEventListener("change", function () {

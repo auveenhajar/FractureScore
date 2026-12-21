@@ -6,7 +6,7 @@
     <title>FractureScore · Admin console</title>
     <meta name="theme-color" content="#591724" />
     <meta name="robots" content="noindex,nofollow" />
-    <link rel="stylesheet" href="admin.css" />
+    <link rel="stylesheet" href="admin.css?v=dashboard" />
   </head>
   <body>
     <header class="app-header">
@@ -16,6 +16,9 @@
       <div class="header-badges">
         <span id="studyStatusPill" class="pill pill-study" hidden></span>
         <span id="fixturePill" class="pill" hidden>Synthetic fixture</span>
+        <button id="disconnectBtn" class="header-signout" type="button" hidden>
+          Disconnect &amp; clear token
+        </button>
       </div>
     </header>
     <div id="syntheticBanner" class="synthetic-banner" role="note" hidden>
@@ -90,29 +93,16 @@
       </section>
 
       <section id="consoleView" hidden>
-        <div class="toolbar card">
-          <div>
-            <strong id="connectionInfo">Connected</strong>
-            <span id="connectionDetail" class="muted">· synthetic fixture admin token held in memory only</span>
-          </div>
-          <div class="actions">
-            <button id="refreshAllBtn" type="button">Refresh current panel</button>
-            <button id="disconnectBtn" type="button">Disconnect &amp; clear token</button>
-          </div>
-        </div>
-
-        <nav class="tabs" aria-label="Admin console sections">
-          <button type="button" class="tab active" data-panel="panel-inventory">Inventory</button>
-          <button type="button" class="tab" data-panel="panel-settings">Study &amp; settings</button>
-          <button type="button" class="tab" data-panel="panel-progress">Progress</button>
-          <button type="button" class="tab" data-panel="panel-import">Import pairs</button>
-          <button type="button" class="tab" data-panel="panel-encounters">Encounters</button>
-          <button type="button" class="tab" data-panel="panel-reviewers">Reviewers</button>
-          <button type="button" class="tab" data-panel="panel-batch">Assignment batch</button>
-          <button type="button" class="tab" data-panel="panel-export">Staff export</button>
+        <nav class="dashboard-jump" aria-label="Jump to a dashboard section">
+          <a href="#panel-inventory">Inventory</a>
+          <a href="#panel-settings">Study &amp; settings</a>
+          <a href="#panel-progress">Progress</a>
+          <a href="#panel-import">Import pairs</a>
+          <a href="#panel-encounters">Encounters</a>
+          <a href="#panel-reviewers">Reviewers</a>
+          <a href="#panel-batch">Assignment batch</a>
+          <a href="#panel-export">Staff export</a>
         </nav>
-
-        <p id="globalStatus" class="status" role="status" aria-live="polite"></p>
 
         <section id="panel-inventory" class="panel card" aria-labelledby="inventoryHeading">
           <div class="section-head">
@@ -127,7 +117,7 @@
           <div id="inventoryContent"></div>
         </section>
 
-        <section id="panel-settings" class="panel card" aria-labelledby="settingsHeading" hidden>
+        <section id="panel-settings" class="panel card" aria-labelledby="settingsHeading">
           <div class="section-head">
             <h2 id="settingsHeading">Study &amp; settings</h2>
             <div class="actions">
@@ -161,7 +151,7 @@
           <div id="settingsResolvedSummary"></div>
         </section>
 
-        <section id="panel-progress" class="panel card" aria-labelledby="progressHeading" hidden>
+        <section id="panel-progress" class="panel card" aria-labelledby="progressHeading">
           <div class="section-head">
             <h2 id="progressHeading">Reviewer progress</h2>
             <button id="refreshProgressBtn" type="button">Refresh progress</button>
@@ -175,7 +165,7 @@
           <div id="progressContent" class="table-wrap"></div>
         </section>
 
-        <section id="panel-import" class="panel card" aria-labelledby="importHeading" hidden>
+        <section id="panel-import" class="panel card" aria-labelledby="importHeading">
           <div class="section-head">
             <h2 id="importHeading">Import synthetic library pairs</h2>
           </div>
@@ -252,7 +242,7 @@
           </div>
         </section>
 
-        <section id="panel-encounters" class="panel card" aria-labelledby="encountersHeading" hidden>
+        <section id="panel-encounters" class="panel card" aria-labelledby="encountersHeading">
           <div class="section-head">
             <h2 id="encountersHeading">Library encounters</h2>
             <button id="refreshEncountersBtn" type="button">Refresh encounters</button>
@@ -330,7 +320,7 @@
           <div id="encountersTableWrap" class="table-wrap"></div>
         </section>
 
-        <section id="panel-reviewers" class="panel card" aria-labelledby="reviewersHeading" hidden>
+        <section id="panel-reviewers" class="panel card" aria-labelledby="reviewersHeading">
           <div class="section-head">
             <h2 id="reviewersHeading">Reviewers</h2>
             <button id="refreshReviewersBtn" type="button">Refresh reviewers</button>
@@ -392,7 +382,7 @@
           <div id="reviewersTableWrap" class="table-wrap"></div>
         </section>
 
-        <section id="panel-batch" class="panel card" aria-labelledby="batchHeading" hidden>
+        <section id="panel-batch" class="panel card" aria-labelledby="batchHeading">
           <div class="section-head">
             <h2 id="batchHeading">Assignment batch (provisional config)</h2>
           </div>
@@ -447,7 +437,7 @@
           <div id="batchesList"></div>
         </section>
 
-        <section id="panel-export" class="panel card" aria-labelledby="exportHeading" hidden>
+        <section id="panel-export" class="panel card" aria-labelledby="exportHeading">
           <div class="section-head">
             <h2 id="exportHeading">Staff-only export (CLI only)</h2>
           </div>
@@ -502,6 +492,6 @@
     <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
     <script src="admin-runtime-config.js" defer></script>
     <script src="admin-runtime.js" defer></script>
-    <script src="admin.js" defer></script>
+    <script src="admin.js?v=dashboard" defer></script>
   </body>
 </html>
