@@ -2552,6 +2552,8 @@
         lateralFileInput: byId("lateralFileInput"),
         apPreview: byId("apPreview"),
         lateralPreview: byId("lateralPreview"),
+        apFilled: byId("apFilled"),
+        lateralFilled: byId("lateralFilled"),
         apFileName: byId("apFileName"),
         lateralFileName: byId("lateralFileName"),
         apTechDetail: byId("apTechDetail"),
@@ -4063,6 +4065,7 @@
             dropzone: els.apDropzone,
             input: els.apFileInput,
             preview: els.apPreview,
+            filled: els.apFilled,
             fileName: els.apFileName,
             techDetail: els.apTechDetail,
             removeBtn: els.apRemoveBtn,
@@ -4073,6 +4076,7 @@
           dropzone: els.lateralDropzone,
           input: els.lateralFileInput,
           preview: els.lateralPreview,
+          filled: els.lateralFilled,
           fileName: els.lateralFileName,
           techDetail: els.lateralTechDetail,
           removeBtn: els.lateralRemoveBtn,
@@ -4312,6 +4316,7 @@
         const nodes = importFileNodes(which);
         clearNode(nodes.preview);
         nodes.preview.hidden = true;
+        nodes.filled.hidden = true;
         nodes.fileName.textContent = "";
         nodes.fileName.hidden = true;
         nodes.techDetail.textContent = "";
@@ -4333,6 +4338,7 @@
         const nodes = importFileNodes(which);
         clearNode(nodes.preview);
         nodes.preview.hidden = true;
+        nodes.filled.hidden = true;
         nodes.fileName.textContent = "";
         nodes.fileName.hidden = true;
         nodes.techDetail.textContent = "";
@@ -4518,6 +4524,10 @@
             };
             state.importFiles[which] = entry;
             showImportPreview(which, file, entry);
+            nodes.filled.hidden = false;
+            if (typeof nodes.filled.removeAttribute === "function") {
+              nodes.filled.removeAttribute("hidden");
+            }
             nodes.fileName.textContent = entry.name;
             nodes.fileName.hidden = false;
             if (typeof nodes.fileName.removeAttribute === "function") {

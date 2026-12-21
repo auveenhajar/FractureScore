@@ -539,6 +539,15 @@ table.data-table {
 .dropzone.has-file .dropzone-empty {
   display: none;
 }
+.dropzone-filled {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  text-align: center;
+}
 .dropzone-title {
   font-size: 15px;
   font-weight: 650;

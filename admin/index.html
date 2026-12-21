@@ -6,7 +6,7 @@
     <title>FractureScore · Admin console</title>
     <meta name="theme-color" content="#591724" />
     <meta name="robots" content="noindex,nofollow" />
-    <link rel="stylesheet" href="admin.css?v=fs38-6" />
+    <link rel="stylesheet" href="admin.css?v=fs38-7" />
   </head>
   <body>
     <header class="app-header">
@@ -194,9 +194,11 @@
                   <span class="dropzone-title">Drag and drop or choose a file</span>
                   <span id="apDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
                 </div>
-                <span id="apPreview" class="dropzone-thumb" hidden></span>
-                <span id="apFileName" class="dropzone-filename" hidden></span>
-                <span id="apTechDetail" class="dropzone-tech" hidden></span>
+                <div id="apFilled" class="dropzone-filled" hidden>
+                  <span id="apPreview" class="dropzone-thumb" hidden></span>
+                  <span id="apFileName" class="dropzone-filename"></span>
+                  <span id="apTechDetail" class="dropzone-tech" hidden></span>
+                </div>
                 <p id="apDropStatus" class="dropzone-status"></p>
               </div>
               <button
@@ -231,9 +233,11 @@
                   <span class="dropzone-title">Drag and drop or choose a file</span>
                   <span id="lateralDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
                 </div>
-                <span id="lateralPreview" class="dropzone-thumb" hidden></span>
-                <span id="lateralFileName" class="dropzone-filename" hidden></span>
-                <span id="lateralTechDetail" class="dropzone-tech" hidden></span>
+                <div id="lateralFilled" class="dropzone-filled" hidden>
+                  <span id="lateralPreview" class="dropzone-thumb" hidden></span>
+                  <span id="lateralFileName" class="dropzone-filename"></span>
+                  <span id="lateralTechDetail" class="dropzone-tech" hidden></span>
+                </div>
                 <p id="lateralDropStatus" class="dropzone-status"></p>
               </div>
               <button
@@ -607,8 +611,8 @@
       </section>
     </main>
     <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
-    <script src="admin-runtime-config.js?v=fs38-6" defer></script>
-    <script src="admin-runtime.js?v=fs38-6" defer></script>
-    <script src="admin.js?v=fs38-6" defer></script>
+    <script src="admin-runtime-config.js?v=fs38-7" defer></script>
+    <script src="admin-runtime.js?v=fs38-7" defer></script>
+    <script src="admin.js?v=fs38-7" defer></script>
   </body>
 </html>
