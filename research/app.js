@@ -1138,6 +1138,7 @@
       "loaderror",
     ];
     document.body.classList.toggle("surgeon", reviewerScreens.indexOf(ui.screen) !== -1);
+    document.body.classList.toggle("workspace-loading", !isFixture && ui.screen === "loading");
     document.body.classList.toggle(
       "auth-screen",
       ui.screen === "setup" || ui.screen === "welcome",
@@ -1156,7 +1157,7 @@
     let result;
     if (ui.screen === "welcome") result = renderWelcome();
     else if (ui.screen === "setup") result = renderSetup();
-    else if (ui.screen === "loading") result = renderTransition();
+    else if (ui.screen === "loading") result = isFixture ? renderTransition() : renderWorkspaceLoading();
     else if (ui.screen === "transition") result = renderTransition();
     else if (ui.screen === "loaderror") result = renderLoadError();
     else if (ui.screen === "home") result = renderHome();
@@ -1400,6 +1401,14 @@
     if (form) form.addEventListener("submit", handleFixtureSubmit);
   }
 
+  function renderWorkspaceLoading() {
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    appRoot.innerHTML =
+      '<div class="workspace-loader" role="status"><div aria-hidden="true">' +
+      surgeonArt(reduceMotion ? 0 : 4) +
+      '</div><p>Loading<span class="loading-dots" aria-hidden="true">...</span></p></div>';
+  }
+
   function renderTransition() {
     const title = ui.transitionMessage || "Loading…";
     appRoot.innerHTML =
@@ -1440,7 +1449,9 @@
     const startLabel = started ? "Continue Scoring →" : "Start Scoring →";
     const startButton = hasTask
       ? '<button class="primary start" type="button" data-action="start">' + startLabel + "</button>"
-      : "";
+      : '<button class="primary start" type="button" disabled>' +
+        modeText("No fixture assessments currently available", "No assessments currently available") +
+        "</button>";
     let goalCard;
     if (progress && goalStatus.available) {
       if (!goalStatus.hasGoal) {
@@ -3297,7 +3308,7 @@
     );
   }
 
-  function baseSurgeonArt() {
+  function baseSurgeonArt(scene) {
     const props = [
       "",
       '<g class="drill-prop"><path d="M69 87h25v12H69z" fill="#526d80"/><path d="M76 98h9v13h-9z" fill="#526d80"/><path d="M94 93h18" stroke="#173b59" stroke-width="3"/><circle cx="72" cy="102" r="7" fill="#edc2a2"/><path class="tool-spark" d="M113 86v-5m2 13h4m-6 5 3 4" stroke="#d69a38" stroke-width="2"/></g>',
@@ -3307,7 +3318,7 @@
     ];
     return (
       '<svg class="surgeon-art scene-' +
-      ui.avatarScene +
+      scene +
       '" viewBox="0 0 120 120"><rect x="2" y="2" width="116" height="116" rx="24" fill="#e1f1f1"/>' +
       '<path d="M18 113Q20 84 60 84T102 113" fill="#147f80"/>' +
       '<rect x="49" y="75" width="22" height="22" rx="8" fill="#d6a481"/>' +
@@ -3316,14 +3327,13 @@
       '<path d="M32 62L88 62 82 83Q60 98 38 83Z" fill="#f6fbfc" stroke="#a8c8ce"/>' +
       '<path d="M38 70h44m-40 7h36" stroke="#a8c8ce"/>' +
       '<g class="surgeon-eyes" fill="#173b59"><ellipse cx="48" cy="53" rx="3" ry="4"/><ellipse cx="72" cy="53" rx="3" ry="4"/></g>' +
-      (props[ui.avatarScene] || "") +
+      (props[scene] || "") +
       "</svg>"
     );
   }
 
-  function surgeonArt() {
-    if (ui.avatarScene === 0) return baseSurgeonArt();
-    const scene = ui.avatarScene;
+  function surgeonArt(scene = ui.avatarScene) {
+    if (scene === 0) return baseSurgeonArt(scene);
     const dur = scene === 1 || scene === 3 ? "4s" : "7s";
     const anim = function (attr, values, times) {
       return (
@@ -3367,7 +3377,7 @@
         '<ellipse rx="5.5" ry="6" fill="#edc2a2"/></g>'
       );
     }
-    let base = baseSurgeonArt();
+    let base = baseSurgeonArt(scene);
     let body = base.slice(
       base.indexOf('<path d="M18 113'),
       base.indexOf(
