@@ -50,7 +50,7 @@
   const SETUP_PREFILL_STORAGE_KEY = "fs_reviewer_setup_prefill_v1";
   let installPrompt = null;
   let pendingServiceWorkerReload = false;
-  let workspaceAnimationTimer;
+  let workspaceLoadingScene;
 
   const ui = {
     screen: "loading",
@@ -1127,7 +1127,6 @@
   // ===== Rendering =====
 
   function renderAll() {
-    clearTimeout(workspaceAnimationTimer);
     syncFixtureChrome();
     const reviewerScreens = [
       "home",
@@ -1140,7 +1139,9 @@
       "loaderror",
     ];
     document.body.classList.toggle("surgeon", reviewerScreens.indexOf(ui.screen) !== -1);
-    document.body.classList.toggle("workspace-loading", !isFixture && ui.screen === "loading");
+    const workspaceLoading = !isFixture && ui.screen === "loading";
+    document.body.classList.toggle("workspace-loading", workspaceLoading);
+    if (!workspaceLoading) workspaceLoadingScene = undefined;
     document.body.classList.toggle(
       "auth-screen",
       ui.screen === "setup" || ui.screen === "welcome",
@@ -1404,26 +1405,12 @@
   }
 
   function renderWorkspaceLoading() {
-    const motionPreference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    workspaceLoadingScene ??= 1 + Math.floor(Math.random() * 4);
     appRoot.innerHTML =
-      '<div class="workspace-loader" role="status"><div id="workspaceAvatar" aria-hidden="true"></div>' +
-      '<p>Loading<span class="loading-dots" aria-hidden="true">...</span></p></div>';
-    const avatar = document.getElementById("workspaceAvatar");
-    let scene = 1 + Math.floor(Math.random() * 4);
-
-    function showScene() {
-      if (motionPreference?.matches) {
-        avatar.innerHTML = surgeonArt(0);
-        return;
-      }
-      avatar.innerHTML = surgeonArt(scene);
-      workspaceAnimationTimer = setTimeout(function () {
-        scene = (scene % 4) + 1;
-        showScene();
-      }, scene === 1 || scene === 3 ? 4000 : 7000);
-    }
-
-    showScene();
+      '<div class="workspace-loader" role="status"><div aria-hidden="true">' +
+      surgeonArt(reduceMotion ? 0 : workspaceLoadingScene) +
+      '</div><p>Loading<span class="loading-dots" aria-hidden="true">...</span></p></div>';
   }
 
   function renderTransition() {
