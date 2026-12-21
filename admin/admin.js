@@ -4520,8 +4520,14 @@
             showImportPreview(which, file, entry);
             nodes.fileName.textContent = entry.name;
             nodes.fileName.hidden = false;
+            if (typeof nodes.fileName.removeAttribute === "function") {
+              nodes.fileName.removeAttribute("hidden");
+            }
             nodes.techDetail.textContent = friendlyFileSize(bytes.length);
             nodes.techDetail.hidden = false;
+            if (typeof nodes.techDetail.removeAttribute === "function") {
+              nodes.techDetail.removeAttribute("hidden");
+            }
             nodes.removeBtn.hidden = false;
             nodes.dropzone.classList.toggle("has-file", true);
             nodes.dropzone.classList.toggle("dropzone-error", false);
