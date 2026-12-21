@@ -1,4 +1,12 @@
-/* FS-21 synthetic staff-only admin console styles (local fixture only). */
+/* Research Admin palette. Status colors remain distinct from branding. */
+:root {
+  --admin-brand: #591724;
+  --admin-accent: #892e43;
+  --admin-canvas: #f7f0f2;
+  --admin-surface: #fcf8f9;
+  --admin-border: #e8d9de;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -8,8 +16,8 @@ body {
   padding: 0;
 }
 body {
-  background: #f3f6f8;
-  color: #18313c;
+  background: var(--admin-canvas);
+  color: #38252b;
   font:
     15px system-ui,
     -apple-system,
@@ -70,8 +78,9 @@ small,
 }
 
 .app-header {
-  background: #fff;
-  border-bottom: 1px solid #dce5e8;
+  background: var(--admin-brand);
+  color: #fff;
+  box-shadow: 0 3px 14px #59172422;
   padding: 16px 5%;
   display: flex;
   align-items: center;
@@ -82,7 +91,7 @@ small,
 .subtitle {
   font-size: 14px;
   font-weight: 600;
-  color: #147b70;
+  color: #f4cbd4;
   margin-left: 6px;
 }
 .pill {
@@ -116,7 +125,7 @@ main {
 }
 .card {
   background: #fff;
-  border: 1px solid #dce5e8;
+  border: 1px solid var(--admin-border);
   border-radius: 16px;
   padding: 22px;
   margin-bottom: 16px;
@@ -126,9 +135,9 @@ main {
   margin: 32px auto;
 }
 .subcard {
-  border: 1px solid #e3ebee;
+  border: 1px solid var(--admin-border);
   border-radius: 12px;
-  background: #f8fafb;
+  background: var(--admin-surface);
   padding: 14px;
   margin: 14px 0;
 }
@@ -182,9 +191,9 @@ button {
   cursor: pointer;
 }
 button.primary {
-  background: #147b70;
+  background: var(--admin-accent);
   color: #fff;
-  border-color: #147b70;
+  border-color: var(--admin-accent);
   font-weight: 650;
 }
 button.danger {
@@ -207,13 +216,13 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #147b70;
+  outline: 2px solid var(--admin-accent);
   outline-offset: 2px;
 }
 input[type="checkbox"] {
   width: 16px;
   height: 16px;
-  accent-color: #147b70;
+  accent-color: var(--admin-accent);
 }
 input[type="file"] {
   max-width: 100%;
@@ -233,13 +242,13 @@ textarea {
 }
 .tab {
   background: #fff;
-  border: 1px solid #dce5e8;
+  border: 1px solid var(--admin-border);
   border-radius: 999px;
   padding: 8px 14px;
 }
 .tab.active {
-  background: #173b59;
-  border-color: #173b59;
+  background: var(--admin-brand);
+  border-color: var(--admin-brand);
   color: #fff;
 }
 
@@ -339,15 +348,15 @@ textarea {
   margin: 8px 0 18px;
 }
 .metric-card {
-  border: 1px solid #dce5e8;
+  border: 1px solid var(--admin-border);
   border-radius: 12px;
   padding: 12px;
-  background: #fbfdfd;
+  background: var(--admin-surface);
 }
 .metric-value {
   font-size: 26px;
   font-weight: 700;
-  color: #173b59;
+  color: var(--admin-brand);
   margin: 2px 0;
 }
 .metric-label {
@@ -363,7 +372,7 @@ textarea {
   margin-bottom: 16px;
 }
 .data-block {
-  border: 1px solid #dce5e8;
+  border: 1px solid var(--admin-border);
   border-radius: 12px;
   padding: 12px 14px;
   background: #fff;
@@ -390,7 +399,7 @@ textarea {
 
 .table-wrap {
   overflow-x: auto;
-  border: 1px solid #dce5e8;
+  border: 1px solid var(--admin-border);
   border-radius: 12px;
 }
 table.data-table {
@@ -407,7 +416,7 @@ table.data-table {
   vertical-align: top;
 }
 .data-table th {
-  background: #f8fafb;
+  background: var(--admin-surface);
   color: #607782;
   font-weight: 650;
   white-space: nowrap;
@@ -545,7 +554,7 @@ table.data-table {
 }
 .reviewer-actions button.secondary {
   background: #fff;
-  color: #173b59;
+  color: var(--admin-brand);
   border-color: #ccdadd;
   font-weight: 650;
 }
@@ -612,10 +621,10 @@ table.data-table {
   margin: clamp(24px, 9vh, 96px) auto 0;
   padding: clamp(20px, 5vw, 32px);
   border-radius: 24px;
-  box-shadow: 0 12px 40px #173b5910;
+  box-shadow: 0 12px 40px #59172410;
 }
 .production-login h2 {
-  color: #173b59;
+  color: var(--admin-brand);
   font-size: 27px;
   line-height: 1.2;
   margin-bottom: 24px;
