@@ -88,11 +88,9 @@ small,
   gap: 12px;
   flex-wrap: wrap;
 }
-.subtitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: #f4cbd4;
-  margin-left: 6px;
+.app-header .subtitle,
+.app-header .pill-study {
+  display: none;
 }
 .pill {
   display: inline-block;
@@ -564,16 +562,6 @@ table.data-table {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.pill-study {
-  border-color: #b9d8d2;
-  background: #eef9f5;
-  color: #0f6b52;
-}
-.pill-study.pill-pilot {
-  border-color: #e9d6ad;
-  background: #fff6e4;
-  color: #6b4a12;
 }
 .install-link-wrap {
   border-top: 1px dashed #b9d8d2;
