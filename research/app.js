@@ -1368,15 +1368,15 @@
         consumeNamePrefillFragment() || loadStoredSetupPrefill() || "";
       appRoot.innerHTML =
         '<section class="auth-shell"><div class="auth-brand">◈</div>' +
-        "<h2>Reviewer sign in</h2>" +
-        '<p class="muted">Enter your reviewer name and access key to open your workspace.</p>' +
+        "<h2>Reviewer Sign-In</h2>" +
+        '<p class="muted">The study team sent you your Reviewer Name and Access Key. Please check your correspondence and enter your name exactly as provided, including “Dr.” if shown.</p>' +
         message +
-        '<form id="reviewerLoginForm"><label for="reviewerName">Reviewer name' +
+        '<form id="reviewerLoginForm"><label for="reviewerName">Reviewer Name' +
         '<input id="reviewerName" type="text" autocomplete="username" spellcheck="false" maxlength="200" required ' +
-        'placeholder="Reviewer name" value="' +
+        'placeholder="Dr. Johnny Appleseed" value="' +
         esc(namePrefill) +
         '"></label>' +
-        '<label for="reviewerAccessKey">Access key' +
+        '<label for="reviewerAccessKey">Access Key' +
         '<input id="reviewerAccessKey" type="password" autocomplete="current-password" spellcheck="false" maxlength="256" required></label>' +
         '<button class="primary auth-button" type="submit">Sign in →</button></form>' +
         '<p class="fixture-note">Authorized research reviewers only.</p></section>';
