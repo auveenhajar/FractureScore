@@ -1432,29 +1432,15 @@
       "</button></div></div>";
   }
 
-  function noAssessmentCopy(progress) {
-    const scheduledLater = !!(
-      progress &&
-      ((typeof progress.futureScheduledTasks === "number" &&
-        progress.futureScheduledTasks > 0) ||
-        (typeof progress.remainingTasks === "number" && progress.remainingTasks > 0))
-    );
-    if (scheduledLater) {
-      return "No assessments currently available right now. Additional assessments will become available later — check back later.";
-    }
-    return "No assessments currently available right now. Additional assessments may become available later — check back later.";
-  }
-
   function renderHome() {
     const progress = ui.progressAvailable ? ui.progress : null;
     const goalStatus = FS.dailyGoalStatus(progress);
     const hasTask = !!(ui.task && ui.task.status === "stage") || ui.previewAvailable;
     const started = !!(progress && progress.completedTasks > 0);
-    const startLabel = hasTask
-      ? started
-        ? "Continue Scoring →"
-        : "Start Scoring →"
-      : modeText("No fixture assessments currently available", "No assessments currently available");
+    const startLabel = started ? "Continue Scoring →" : "Start Scoring →";
+    const startButton = hasTask
+      ? '<button class="primary start" type="button" data-action="start">' + startLabel + "</button>"
+      : "";
     let goalCard;
     if (progress && goalStatus.available) {
       if (!goalStatus.hasGoal) {
@@ -1525,15 +1511,10 @@
       '<div class="welcome"><h2>' +
       esc(greetingText()) +
       "</h2></div>" +
-      '<button class="primary start" type="button" data-action="start"' +
-      (hasTask ? "" : " disabled") +
-      ">" +
-      startLabel +
-      "</button>" +
+      startButton +
       reconcileCard +
       streakCard +
       goalCard +
-      (hasTask ? "" : '<div class="card">' + esc(noAssessmentCopy(progress)) + "</div>") +
       fixtureNote;
   }
 
@@ -1615,15 +1596,11 @@
   }
 
   function renderCaughtUp() {
-    const progress = ui.progressAvailable ? ui.progress : null;
     const note = isFixture
       ? '<p class="fixture-note">Synthetic fixture preview — non-authoritative fixture data.</p>'
       : "";
     appRoot.innerHTML =
-      '<div class="card"><h2>No assessments currently available</h2>' +
-      "<p>" +
-      esc(noAssessmentCopy(progress)) +
-      "</p>" +
+      '<div class="card"><h2>Review workspace</h2>' +
       note +
       '<button type="button" class="primary" data-action="finish-day">Finish for today</button></div>';
   }
