@@ -6,7 +6,7 @@
     <title>FractureScore · Admin console</title>
     <meta name="theme-color" content="#591724" />
     <meta name="robots" content="noindex,nofollow" />
-    <link rel="stylesheet" href="admin.css?v=fs38-4" />
+    <link rel="stylesheet" href="admin.css?v=fs38-5" />
   </head>
   <body>
     <header class="app-header">
@@ -169,11 +169,7 @@
           <div class="section-head">
             <h2 id="importHeading">Import Image Pairs</h2>
           </div>
-          <p id="importDescription" class="muted small">
-            Adds one AP + lateral image pair to the study library. Importing never creates
-            assignments, tasks or locks; an assignment batch must be previewed and generated before
-            reviewers see this pair. A successful import invalidates any accepted batch preview.
-          </p>
+          <p id="importDescription" class="muted small" hidden></p>
 
           <div class="import-dropgrid">
             <div class="dropzone-field">
@@ -194,16 +190,24 @@
                   aria-labelledby="apDropLabel"
                   accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                 />
-                <span class="dropzone-title">Drag and drop or choose a file</span>
-                <span id="apDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
+                <div class="dropzone-empty">
+                  <span class="dropzone-title">Drag and drop or choose a file</span>
+                  <span id="apDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
+                </div>
                 <span id="apPreview" class="dropzone-thumb" hidden></span>
-              </div>
-              <div class="dropzone-meta">
                 <span id="apFileName" class="dropzone-filename" hidden></span>
                 <span id="apTechDetail" class="dropzone-tech" hidden></span>
-                <button id="apRemoveBtn" type="button" class="link-button" hidden>Remove</button>
+                <p id="apDropStatus" class="dropzone-status"></p>
               </div>
-              <p id="apDropStatus" class="status dropzone-status"></p>
+              <button
+                id="apRemoveBtn"
+                type="button"
+                class="dropzone-remove"
+                aria-label="Remove AP image"
+                hidden
+              >
+                ✕
+              </button>
             </div>
             <div class="dropzone-field">
               <span class="field-label" id="lateralDropLabel">Lateral image</span>
@@ -223,21 +227,29 @@
                   aria-labelledby="lateralDropLabel"
                   accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                 />
-                <span class="dropzone-title">Drag and drop or choose a file</span>
-                <span id="lateralDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
+                <div class="dropzone-empty">
+                  <span class="dropzone-title">Drag and drop or choose a file</span>
+                  <span id="lateralDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
+                </div>
                 <span id="lateralPreview" class="dropzone-thumb" hidden></span>
-              </div>
-              <div class="dropzone-meta">
                 <span id="lateralFileName" class="dropzone-filename" hidden></span>
                 <span id="lateralTechDetail" class="dropzone-tech" hidden></span>
-                <button id="lateralRemoveBtn" type="button" class="link-button" hidden>Remove</button>
+                <p id="lateralDropStatus" class="dropzone-status"></p>
               </div>
-              <p id="lateralDropStatus" class="status dropzone-status"></p>
+              <button
+                id="lateralRemoveBtn"
+                type="button"
+                class="dropzone-remove"
+                aria-label="Remove lateral image"
+                hidden
+              >
+                ✕
+              </button>
             </div>
           </div>
 
           <form id="importPairForm" method="post" autocomplete="off" novalidate>
-            <div class="form-grid">
+            <div class="import-identity-grid">
               <div class="field">
                 <label for="importPatientInput">Study Patient ID (required)</label>
                 <input
@@ -247,13 +259,10 @@
                   autocomplete="off"
                   autocapitalize="off"
                   spellcheck="false"
-                  aria-describedby="importPatientHint importPatientError"
+                  placeholder="Site_ID_Timepoint (i.e. OHSU_001_6W)"
+                  aria-describedby="importPatientError"
                 />
-                <span id="importPatientHint" class="field-hint">
-                  Pseudonymous study ID only — do not enter MRN, name, or date of birth.
-                  Must start with a letter or digit; letters, digits, dot, colon, underscore and
-                  dash allowed. Stored unchanged.
-                </span>
+                <span id="importPatientHint" hidden></span>
                 <p id="importPatientError" class="field-error" hidden></p>
               </div>
               <div class="field">
@@ -263,12 +272,11 @@
                   type="text"
                   maxlength="128"
                   autocomplete="off"
-                  aria-describedby="importTimepointHint importEncounterHint importTimepointError"
+                  placeholder="6W, 3M, 6M, 12M"
+                  aria-describedby="importTimepointError"
                 />
-                <span id="importTimepointHint" class="field-hint">
-                  Stored verbatim as the visit label; also builds the encounter code.
-                </span>
-                <span id="importEncounterHint" class="field-hint encounter-hint" hidden></span>
+                <span id="importTimepointHint" hidden></span>
+                <span id="importEncounterHint" class="encounter-hint" hidden></span>
                 <p id="importTimepointError" class="field-error" hidden></p>
               </div>
             </div>
@@ -324,7 +332,7 @@
               <p id="importCommentsError" class="field-error" hidden></p>
             </div>
             <p id="importSizeError" class="field-error" hidden></p>
-            <p id="importReadiness" class="status"></p>
+            <p id="importReadiness" class="status" hidden></p>
             <div class="actions">
               <button id="importBtn" type="submit" class="primary import-submit" disabled>
                 Import Pairs
@@ -332,7 +340,7 @@
             </div>
           </form>
           <p id="importStatus" class="status"></p>
-          <div id="importResultContent"></div>
+          <div id="importResultContent" hidden></div>
 
           <div id="duplicatePanel" class="warn-panel" hidden>
             <h3>Possible duplicates — explicit acknowledgement required</h3>
@@ -599,8 +607,8 @@
       </section>
     </main>
     <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
-    <script src="admin-runtime-config.js?v=fs38-4" defer></script>
-    <script src="admin-runtime.js?v=fs38-4" defer></script>
-    <script src="admin.js?v=fs38-4" defer></script>
+    <script src="admin-runtime-config.js?v=fs38-5" defer></script>
+    <script src="admin-runtime.js?v=fs38-5" defer></script>
+    <script src="admin.js?v=fs38-5" defer></script>
   </body>
 </html>

@@ -489,15 +489,17 @@ table.data-table {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  height: 170px;
   min-height: 170px;
-  padding: 18px;
+  padding: 14px;
   border: 2px dotted #a52d3b;
   border-radius: 14px;
   background: #fff7f8;
   color: #5a2a33;
   text-align: center;
   cursor: pointer;
+  overflow: hidden;
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
@@ -525,6 +527,15 @@ table.data-table {
   border-color: #a52d3b;
   background: #fff5f6;
 }
+.dropzone-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.dropzone.has-file .dropzone-empty {
+  display: none;
+}
 .dropzone-title {
   font-size: 15px;
   font-weight: 650;
@@ -542,30 +553,61 @@ table.data-table {
 .dropzone-thumb img,
 .dropzone-thumb canvas {
   max-width: 100%;
-  max-height: 140px;
-  border-radius: 10px;
+  max-height: 68px;
+  border-radius: 8px;
   object-fit: contain;
 }
 .dropzone-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-height: 20px;
+  display: none;
 }
 .dropzone-filename {
+  max-width: 100%;
   font-size: 12px;
   color: #33505c;
-  word-break: break-all;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .dropzone-tech {
-  font-size: 11px;
-  color: #607782;
-  word-break: break-all;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5a2a33;
+}
+.dropzone-remove {
+  align-self: center;
+  margin-top: 4px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: #a52d3b;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dropzone-remove:hover {
+  color: #7a1d2d;
+}
+.dropzone-remove:focus-visible {
+  outline: 2px solid var(--admin-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .dropzone-status {
-  min-height: 18px;
+  min-height: 14px;
+  max-width: 100%;
   margin: 2px 0 0;
+  font-size: 11px;
+}
+.import-identity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.import-identity-grid .field {
+  margin-bottom: 0;
 }
 .field-hint {
   font-size: 12px;
@@ -720,6 +762,9 @@ button.link-button:hover:not(:disabled) {
     padding: 14px 4%;
   }
   .import-dropgrid {
+    grid-template-columns: 1fr;
+  }
+  .import-identity-grid {
     grid-template-columns: 1fr;
   }
 }

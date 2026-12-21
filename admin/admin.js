@@ -4193,20 +4193,10 @@
         if (!node) {
           return;
         }
-        const input = collectImportInput();
-        const patient =
-          typeof input.patient === "string" ? input.patient : "";
-        const timepoint =
-          typeof input.timepoint === "string" ? input.timepoint : "";
-        let label = "";
-        if (patient && timepoint) {
-          const derived = deriveEncounterCode(patient, timepoint);
-          if (derived.ok && derived.value) {
-            label = "Encounter: " + derived.value;
-          }
-        }
-        node.textContent = label;
-        node.hidden = !label;
+        // Keep the form clean; the derived encounter code is still enforced
+        // by validation and the existing-encounter guard.
+        node.textContent = "";
+        node.hidden = true;
       }
 
       function findExistingEncounter(encounterCode) {
@@ -4443,6 +4433,18 @@
         }
       }
 
+      function friendlyFileSize(bytes) {
+        const value = Number(bytes);
+        if (!Number.isFinite(value) || value < 1) {
+          return "";
+        }
+        if (value >= 1048576) {
+          const mb = value / 1048576;
+          return (mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)) + " MB";
+        }
+        return Math.max(1, Math.round(value / 1024)) + " KB";
+      }
+
       function loadImportFile(which, file) {
         const label = importFileLabel(which);
         resetImportFile(which);
@@ -4516,10 +4518,9 @@
             };
             state.importFiles[which] = entry;
             showImportPreview(which, file, entry);
-            nodes.fileName.textContent =
-              entry.name + " · " + entry.kind.toUpperCase();
+            nodes.fileName.textContent = entry.name;
             nodes.fileName.hidden = false;
-            nodes.techDetail.textContent = describeImageStructure(entry);
+            nodes.techDetail.textContent = friendlyFileSize(bytes.length);
             nodes.techDetail.hidden = false;
             nodes.removeBtn.hidden = false;
             nodes.dropzone.classList.toggle("has-file", true);
@@ -4714,7 +4715,11 @@
         }
         if (result.network) {
           setImportBusy(false);
-          setStatus(els.importStatus, failureMessage(result), "error");
+          setStatus(
+            els.importStatus,
+            "Image upload failed. Reason: service unavailable. Try again.",
+            "error"
+          );
           return;
         }
         if (
@@ -4730,14 +4735,14 @@
           els.duplicateSummary.textContent = "";
           state.lastImportPreflight = "";
           resetImportFilesAndFields();
-          renderImportResult(result.payload);
+          clearNode(els.importResultContent);
           invalidateBatchAfterLibraryChange(
             "Library changed by import — preview invalidated; run Preview again before generating."
           );
           // FS38-15: announce the import result last and keep the background
           // inventory/encounter refreshes from overwriting it (their visible
           // status text still updates).
-          setStatus(els.importStatus, importSuccessStatus(result.payload), "ok");
+          setStatus(els.importStatus, "Images uploaded successfully.", "ok");
           loadInventory(undefined, { skipBatchInvalidation: true, announce: false });
           loadEncounters({ skipBatchInvalidation: true, announce: false });
           return;
@@ -4755,15 +4760,14 @@
             els.duplicateList.append(h("li", { text: describeDuplicate(item) }));
           }
           els.duplicateSummary.textContent =
-            "Import refused with HTTP 409 duplicate_found; nothing was written. " +
-            "Review the possible duplicate match(es) below, then tick the acknowledgement to " +
-            "resubmit this pair with allow_duplicate=true.";
+            "These images may already be in the library. Nothing was uploaded. " +
+            "Review the match(es) below, then acknowledge to upload anyway.";
           els.duplicateAck.checked = false;
           els.duplicatePanel.hidden = false;
           updateDuplicateResubmitState();
           setStatus(
             els.importStatus,
-            "Possible duplicates found. Nothing was written; explicit acknowledgement is required before resubmitting.",
+            "Image upload failed. Reason: possible duplicate pair. Nothing was uploaded.",
             "error"
           );
           return;
@@ -4773,13 +4777,12 @@
         els.duplicateAck.checked = false;
         updateDuplicateResubmitState();
         const info = describeApiError(result.status, result.payload, state.mode);
-        let message = info.message;
-        if (info.code) {
-          message += " Server code: " + info.code + ".";
-        }
-        if (info.kind === "import" && state.lastImportPreflight) {
-          message += " " + state.lastImportPreflight;
-        }
+        const reason =
+          info.kind === "import"
+            ? "server rejected the image pair" +
+              (info.code ? " (" + info.code + ")" : "")
+            : info.message;
+        const message = "Image upload failed. Reason: " + reason;
         if (info.kind === "import") {
           const code = submittedEncounterCode(submittedManifest);
           if (!code) {
@@ -4792,7 +4795,7 @@
           // existing-encounter message when the code is now present.
           setStatus(
             els.importStatus,
-            "Import rejected; checking whether this encounter already exists in the library…",
+            "Image upload failed. Checking for an existing encounter…",
             "info"
           );
           loadEncounters({ skipBatchInvalidation: true }).then(
@@ -4807,7 +4810,9 @@
               if (refresh && refresh.ok && findExistingEncounter(code)) {
                 setStatus(
                   els.importStatus,
-                  existingEncounterMessage(code),
+                  "Image upload failed. Reason: encounter " +
+                    code +
+                    " already exists. Choose a different Timepoint.",
                   "error"
                 );
                 return;
@@ -6697,8 +6702,8 @@
         els.productionExport.hidden = true;
         els.exportHeading.textContent = "Staff-only export (CLI only)";
         els.importHeading.textContent = "Import synthetic image pairs";
-        els.importDescription.textContent =
-          "Adds one AP + lateral image pair to the synthetic master library only. Importing never creates assignments, tasks or locks; an assignment batch must be previewed and generated before reviewers see this pair. A successful import invalidates any accepted batch preview.";
+        els.importDescription.textContent = "";
+        els.importDescription.hidden = true;
         els.reviewersDescription.textContent =
           "Pseudonymous synthetic reviewers from /api/admin/reviewers. New or revived one-time credentials are displayed once and never stored by this console. Production accounts require a display name; fixture reviewers keep using the fixture token flow.";
         els.sessionHeading.textContent = "Staff session (synthetic fixture)";
@@ -6727,8 +6732,8 @@
         els.productionExport.hidden = false;
         els.exportHeading.textContent = "Staff export";
         els.importHeading.textContent = "Import Image Pairs";
-        els.importDescription.textContent =
-          "Adds one AP + lateral image pair to the master library. Importing never creates assignments, tasks or locks; an assignment batch must be previewed and generated before reviewers see this pair. A successful import invalidates any accepted batch preview.";
+        els.importDescription.textContent = "";
+        els.importDescription.hidden = true;
         els.reviewersDescription.textContent =
           "Reviewers from /api/admin/reviewers. New or revived one-time credentials are displayed once and never stored by this console. Production accounts require a display name.";
         els.sessionView.classList.toggle("production-login", true);
