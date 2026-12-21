@@ -605,3 +605,46 @@ table.data-table {
     padding: 14px 4%;
   }
 }
+
+/* Production sign-in only; keep the regular header above the centered card. */
+.production-login {
+  max-width: 432px;
+  margin: clamp(24px, 9vh, 96px) auto 0;
+  padding: clamp(20px, 5vw, 32px);
+  border-radius: 24px;
+  box-shadow: 0 12px 40px #173b5910;
+}
+.production-login h2 {
+  color: #173b59;
+  font-size: 27px;
+  line-height: 1.2;
+  margin-bottom: 24px;
+}
+.production-login .field {
+  gap: 7px;
+  margin-bottom: 16px;
+}
+.production-login .field input {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid #8298a3;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fff;
+  color: #18313c;
+  font-size: 16px;
+}
+.production-login .primary {
+  width: 100%;
+  min-height: 50px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+.production-login .status {
+  min-height: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.production-login .status:not(:empty) {
+  margin-top: 14px;
+}

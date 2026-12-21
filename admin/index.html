@@ -60,14 +60,9 @@
           </p>
         </div>
         <div id="productionSession" hidden>
-          <p>
-            Sign in with your approved admin account email and password. Sign-in errors are
-            intentionally neutral. The session is kept in browser local storage under a single
-            admin auth key (see README for the XSS tradeoff) and cleared on sign-out.
-          </p>
           <form id="prodLoginForm" method="post" autocomplete="off">
             <div class="field">
-              <label for="adminEmail">Admin email</label>
+              <label for="adminEmail">Email</label>
               <input
                 id="adminEmail"
                 name="adminEmail"
@@ -76,29 +71,21 @@
                 autocapitalize="off"
                 spellcheck="false"
                 maxlength="512"
-                placeholder="name@approved-institution.example"
               />
             </div>
             <div class="field">
-              <label for="adminPassword">Admin password</label>
+              <label for="adminPassword">Password</label>
               <input
                 id="adminPassword"
                 name="adminPassword"
                 type="password"
                 autocomplete="current-password"
                 maxlength="1024"
-                placeholder="Admin password"
               />
             </div>
-            <div class="actions">
-              <button id="prodLoginBtn" type="submit" class="primary">Sign in</button>
-            </div>
+            <button id="prodLoginBtn" type="submit" class="primary">Sign in</button>
           </form>
-          <p id="prodLoginStatus" class="status" role="status" aria-live="polite"></p>
-          <p class="muted small">
-            Access is restricted to authorized research administrators. Production deployments
-            require separate investigator and institutional authorization.
-          </p>
+          <p id="prodLoginStatus" class="status"></p>
         </div>
       </section>
 

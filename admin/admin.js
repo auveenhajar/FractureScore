@@ -1848,6 +1848,13 @@
         });
       }
 
+      function setLiveAnnouncement(message) {
+        const live = byId("liveRegion");
+        if (live) {
+          live.textContent = message;
+        }
+      }
+
       function setStatus(node, message, kind) {
         if (!node) {
           return;
@@ -1863,10 +1870,7 @@
                 ? " status-info"
                 : "");
         if (message) {
-          const live = byId("liveRegion");
-          if (live) {
-            live.textContent = message;
-          }
+          setLiveAnnouncement(message);
         }
       }
 
@@ -2461,6 +2465,8 @@
         els.consoleView.hidden = true;
         els.sessionView.hidden = false;
         if (state.mode === "supabase") {
+          // Drop staff-only announcements before announcing any sign-in guidance.
+          setLiveAnnouncement("");
           els.adminPassword.value = "";
           setStatus(els.prodLoginStatus, message || "", kind || "");
           return;
@@ -2606,7 +2612,7 @@
               return;
             }
           }
-          let guidance = "Signed out.";
+          let guidance = "";
           if (mutations.length > 0) {
             guidance =
               "Signed out during in-flight " +
@@ -2619,7 +2625,7 @@
           beginSessionEpoch();
           state.sessionActive = false;
           clearConsoleData();
-          showSession(guidance, mutations.length > 0 ? "error" : "info");
+          showSession(guidance, guidance ? "error" : "");
           if (state.runtime && typeof state.runtime.signOut === "function") {
             state.runtime.signOut().catch(function () {});
           }
@@ -5458,6 +5464,8 @@
       }
 
       function applyUnavailableUI() {
+        setLiveAnnouncement("");
+        setStatus(els.prodLoginStatus, "", "");
         els.unavailableView.hidden = false;
         els.sessionView.hidden = true;
         els.consoleView.hidden = true;
@@ -5526,7 +5534,8 @@
           "Adds AP + lateral image pairs to the master library only. Importing never creates assignments, tasks or locks; assignment batches are generated separately after an explicit preview. A successful import clears/invalidates any accepted batch preview; run Preview again before generating.";
         els.reviewersDescription.textContent =
           "Reviewers from /api/admin/reviewers. New or revived one-time credentials are displayed once and never stored by this console. Production accounts require a display name.";
-        els.sessionHeading.textContent = "Research admin sign in";
+        els.sessionView.classList.toggle("production-login", true);
+        els.sessionHeading.textContent = "Research Admin sign in";
         els.importLabelInput.placeholder = "library import batch";
         els.readerIdInput.placeholder = "SYN-R1";
         els.encEditMetadataInput.placeholder = '{"site": "S01"}';
@@ -5705,13 +5714,31 @@
         }
         const epoch = state.sessionEpoch;
         state.restoreInFlight = true;
+        const restoreMessage = "Restoring your session…";
+        // Avoid flashing restore copy on an ordinary signed-out visit.
+        const restoreNotice = setTimeout(function () {
+          if (epoch === state.sessionEpoch && !els.prodLoginStatus.textContent) {
+            setStatus(els.prodLoginStatus, restoreMessage, "info");
+          }
+        }, 250);
+        function clearRestoreNotice() {
+          if (els.prodLoginStatus.textContent === restoreMessage) {
+            setStatus(els.prodLoginStatus, "", "");
+            const live = byId("liveRegion");
+            if (live && live.textContent === restoreMessage) {
+              live.textContent = "";
+            }
+          }
+        }
         Promise.resolve(state.runtime.restoreSession()).then(
           function (result) {
+            clearTimeout(restoreNotice);
             if (epoch !== state.sessionEpoch) {
               state.restoreInFlight = false;
               return;
             }
             state.restoreInFlight = false;
+            clearRestoreNotice();
             if (result && result.ok === true) {
               if (!state.sessionActive) {
                 enterProductionConsole();
@@ -5726,8 +5753,10 @@
             }
           },
           function () {
+            clearTimeout(restoreNotice);
             if (epoch === state.sessionEpoch) {
               state.restoreInFlight = false;
+              clearRestoreNotice();
             }
           }
         );
