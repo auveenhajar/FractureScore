@@ -45,12 +45,20 @@
     ? "This synthetic fixture UI is out of date with the local study backend. Update UI and backend together, then reload."
     : "This reviewer application is out of date with the study server. Update UI and server together, then reload.";
   const REQUEST_TIMEOUT_MS = 12000;
+  const INSTALL_STORAGE_KEY = "fracturescore-onboarding-v1";
+  const DISPLAY_NAME_STORAGE_KEY = "fs_reviewer_display_name_v1";
+  const SETUP_PREFILL_STORAGE_KEY = "fs_reviewer_setup_prefill_v1";
+  let installPrompt = null;
+  let pendingServiceWorkerReload = false;
 
   const ui = {
     screen: "loading",
     tab: "home",
     task: null,
     scores: {},
+    comment: "",
+    reviewerName: "",
+    welcomeDevice: "",
     viewer: { zoom: [], offsets: [], bright: 100, contrast: 100, active: 0 },
     viewerFrame: 0,
     progress: null,
@@ -101,14 +109,236 @@
     return false;
   }
 
+  function hasDraft() {
+    return hasSelections() || !!(ui.comment && ui.comment.trim());
+  }
+
   function setLive(message) {
     const region = document.getElementById("liveRegion");
     if (region) region.textContent = message ? String(message) : "";
   }
 
   function bar(completed, assigned) {
-    const width = assigned ? (100 * completed) / assigned : 0;
+    const raw = assigned ? (100 * completed) / assigned : 0;
+    const width = Math.max(0, Math.min(100, raw));
     return '<div class="bar"><i style="width:' + width + '%"></i></div>';
+  }
+
+  // ===== Local display-name storage (no server PII changes) =====
+
+  function storageGet(key) {
+    try {
+      if (typeof window.localStorage === "undefined") return null;
+      return window.localStorage.getItem(key);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      if (typeof window.localStorage === "undefined") return false;
+      window.localStorage.setItem(key, value);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function storageRemove(key) {
+    try {
+      if (typeof window.localStorage === "undefined") return;
+      window.localStorage.removeItem(key);
+    } catch (error) {
+      return;
+    }
+  }
+
+  function loadStoredDisplayName() {
+    if (isFixture) return "";
+    const stored = storageGet(DISPLAY_NAME_STORAGE_KEY);
+    const name = FS.sanitizeDisplayName(stored);
+    return name || "";
+  }
+
+  function saveReviewerDisplayName(name) {
+    const sanitized = FS.sanitizeDisplayName(name);
+    if (!sanitized) return "";
+    ui.reviewerName = sanitized;
+    if (!isFixture) storageSet(DISPLAY_NAME_STORAGE_KEY, sanitized);
+    return sanitized;
+  }
+
+  function clearInMemoryDisplayName() {
+    ui.reviewerName = "";
+  }
+
+  function clearReviewerDisplayName() {
+    clearInMemoryDisplayName();
+    storageRemove(DISPLAY_NAME_STORAGE_KEY);
+  }
+
+  /*
+   * Setup-only prefill from a personalized #name= link is kept under a
+   * separate key. It must never overwrite or appear as a signed-in display
+   * name; restore success and identity/session changes clear it.
+   */
+  function loadStoredSetupPrefill() {
+    if (isFixture) return "";
+    const stored = storageGet(SETUP_PREFILL_STORAGE_KEY);
+    const name = FS.sanitizeDisplayName(stored);
+    return name || "";
+  }
+
+  function saveSetupPrefill(name) {
+    const sanitized = FS.sanitizeDisplayName(name);
+    if (!sanitized) return "";
+    ui.namePrefill = sanitized;
+    if (!isFixture) storageSet(SETUP_PREFILL_STORAGE_KEY, sanitized);
+    return sanitized;
+  }
+
+  function clearSetupPrefill() {
+    ui.namePrefill = "";
+    storageRemove(SETUP_PREFILL_STORAGE_KEY);
+  }
+
+  function currentDisplayName() {
+    const progressName =
+      ui.progressAvailable && ui.progress ? ui.progress.displayName : "";
+    const storedName = ui.reviewerName || loadStoredDisplayName();
+    return FS.resolveSignedInDisplayName(progressName, storedName);
+  }
+
+  function greetingText() {
+    const name = currentDisplayName();
+    if (!name) return "Welcome.";
+    return "Welcome, " + name.replace(/\.+$/, "") + ".";
+  }
+
+  // ===== Welcome / install onboarding =====
+
+  function isStandaloneDisplay() {
+    try {
+      if (
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(display-mode: standalone)").matches
+      ) {
+        return true;
+      }
+      return !!(window.navigator && window.navigator.standalone === true);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function resolveOnboarding() {
+    let requested = false;
+    try {
+      requested = new URLSearchParams(window.location.search).has("welcome");
+    } catch (error) {
+      requested = false;
+    }
+    if (requested) {
+      // Remove the query before installation so a shortcut opens the app
+      // itself, while preserving any #name= prefill fragment.
+      if (window.history && typeof window.history.replaceState === "function") {
+        try {
+          window.history.replaceState(
+            null,
+            "",
+            window.location.pathname + window.location.hash,
+          );
+        } catch (error) {
+          // Best-effort query removal.
+        }
+      }
+    }
+    if (!requested) return { show: false, requested: false };
+    if (storageGet(INSTALL_STORAGE_KEY)) return { show: false, requested: true };
+    if (isStandaloneDisplay()) return { show: false, requested: true };
+    return { show: true, requested: true };
+  }
+
+  function serviceWorkerReloadScreenIsSafe() {
+    if (
+      ui.screen === "welcome" ||
+      ui.screen === "setup" ||
+      ui.screen === "scoring" ||
+      ui.screen === "loading" ||
+      ui.screen === "transition" ||
+      ui.screen === "goal" ||
+      ui.screen === "caughtup"
+    ) {
+      return false;
+    }
+    return (
+      ui.screen === "home" ||
+      ui.screen === "progress" ||
+      ui.screen === "profile" ||
+      ui.screen === "loaderror"
+    );
+  }
+
+  function serviceWorkerReloadHasFormFocus() {
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    if (!active) return false;
+    const tag = active.tagName ? String(active.tagName).toUpperCase() : "";
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return true;
+    if (typeof active.closest === "function" && active.closest("form")) return true;
+    return false;
+  }
+
+  function maybeReloadForServiceWorkerUpdate() {
+    if (!pendingServiceWorkerReload) return;
+    if (ui.busy || ui.pending) return;
+    if (!serviceWorkerReloadScreenIsSafe()) return;
+    if (serviceWorkerReloadHasFormFocus()) return;
+    pendingServiceWorkerReload = false;
+    if (typeof window.location.reload === "function") {
+      window.location.reload();
+    }
+  }
+
+  function registerServiceWorker() {
+    if (isFixture) return;
+    if (
+      typeof navigator === "undefined" ||
+      !navigator ||
+      !navigator.serviceWorker ||
+      typeof navigator.serviceWorker.register !== "function"
+    ) {
+      return;
+    }
+    let hadController = !!navigator.serviceWorker.controller;
+    try {
+      if (typeof navigator.serviceWorker.addEventListener === "function") {
+        navigator.serviceWorker.addEventListener("controllerchange", function () {
+          if (!hadController) {
+            hadController = true;
+            return;
+          }
+          pendingServiceWorkerReload = true;
+          maybeReloadForServiceWorkerUpdate();
+        });
+      }
+      const registration = navigator.serviceWorker.register("./sw.js", {
+        scope: "./",
+        updateViaCache: "none",
+      });
+      if (registration && typeof registration.then === "function") {
+        registration
+          .then(function (reg) {
+            if (reg && typeof reg.update === "function") {
+              return reg.update();
+            }
+            return null;
+          })
+          .catch(function () {});
+      }
+    } catch (error) {
+      // Service worker registration is best-effort; scoring works without it.
+    }
   }
 
   // ===== Local relative fixture API transport =====
@@ -178,6 +408,7 @@
     ui.assetGeneration = (ui.assetGeneration || 0) + 1;
     ui.task = null;
     ui.scores = {};
+    ui.comment = "";
     ui.viewLoad = {};
     ui.pending = null;
     ui.recoveryConfirmed = null;
@@ -193,11 +424,21 @@
   function handleRuntimeSessionChange(change) {
     if (isFixture || !change) return;
     if (change.type !== "signed_out" && change.type !== "identity_changed") return;
+    // Cross-tab session changes clear only this tab's in-memory identity and
+    // setup-only prefill; the shared display-name key may now belong to a
+    // newly stored session in another tab, so do not delete it here.
     ui.namePrefill = "";
+    clearSetupPrefill();
+    clearInMemoryDisplayName();
     ui.sessionEpoch = (ui.sessionEpoch || 0) + 1;
     ui.progress = null;
     ui.progressAvailable = false;
-    if (change.type === "signed_out" && ui.screen === "setup") return;
+    if (change.type === "signed_out" && ui.screen === "setup") {
+      // The setup prefill may just have been cleared while its input is on
+      // screen; re-render so the visible field no longer shows it.
+      if (document.getElementById("reviewerName")) renderAll();
+      return;
+    }
     showSetup(
       change.type === "identity_changed"
         ? "Reviewer session changed. Sign in again."
@@ -215,6 +456,8 @@
     if (isFixture) {
       clearFixtureCookie();
       ui.namePrefill = "";
+      clearSetupPrefill();
+      clearReviewerDisplayName();
       showSetup(
         fixtureMessage || "Fixture session unavailable. Enter the current fixture token.",
       );
@@ -227,6 +470,11 @@
       RT.clearSession();
     }
     if (!cleared) {
+      // A newer cross-tab session was adopted; clear any setup-only prefill
+      // and reload the signed-in display name from protected/session-local
+      // storage (identity changes already cleared it in their handler).
+      clearSetupPrefill();
+      ui.reviewerName = loadStoredDisplayName();
       ui.sessionEpoch = (ui.sessionEpoch || 0) + 1;
       ui.progress = null;
       ui.progressAvailable = false;
@@ -240,6 +488,8 @@
       return;
     }
     ui.namePrefill = "";
+    clearSetupPrefill();
+    clearReviewerDisplayName();
     showSetup("Your session ended. Sign in again.");
   }
 
@@ -593,6 +843,7 @@
     if (task.status === "stage") {
       ui.task = task;
       ui.scores = {};
+      ui.comment = "";
       ui.viewLoad = FS.initialViewStates(task.views);
       ui.viewer = {
         zoom: task.views.map(function () { return 1; }),
@@ -604,6 +855,7 @@
     } else {
       ui.task = null;
       ui.scores = {};
+      ui.comment = "";
       ui.viewLoad = {};
       ui.viewer = { zoom: [], offsets: [], bright: 100, contrast: 100, active: 0 };
     }
@@ -656,11 +908,21 @@
     }
   }
 
+  // Prefer the authoritative server study_day. Only fixture previews without
+  // that field fall back to the local UTC date; production never fabricates a
+  // study day for celebration dedupe.
+  function goalCelebrationDayKey() {
+    if (ui.progressAvailable && ui.progress && ui.progress.studyDay) {
+      return ui.progress.studyDay;
+    }
+    return isFixture ? currentDayKey() : "";
+  }
+
   function seedGoalCelebrationFromProgress() {
     if (!ui.progressAvailable) return;
     const status = FS.dailyGoalStatus(ui.progress);
     if (!status.available || !status.reached) return;
-    const key = FS.goalCelebrationKey(currentDayKey(), status.goal);
+    const key = FS.goalCelebrationKey(goalCelebrationDayKey(), status.goal);
     if (key) ui.goalCelebrated = key;
   }
 
@@ -668,7 +930,7 @@
     const outcome = FS.evaluateGoalCelebration(
       ui.progressAvailable ? ui.progress : null,
       ui.goalCelebrated,
-      currentDayKey(),
+      goalCelebrationDayKey(),
     );
     if (outcome.lastKey) ui.goalCelebrated = outcome.lastKey;
     return outcome;
@@ -839,6 +1101,7 @@
     ui.assetGeneration = (ui.assetGeneration || 0) + 1;
     ui.task = null;
     ui.scores = {};
+    ui.comment = "";
     ui.viewLoad = {};
     ui.pending = null;
     ui.recoveryConfirmed = null;
@@ -875,11 +1138,14 @@
       "loaderror",
     ];
     document.body.classList.toggle("surgeon", reviewerScreens.indexOf(ui.screen) !== -1);
-    document.body.classList.toggle("auth-screen", ui.screen === "setup");
+    document.body.classList.toggle(
+      "auth-screen",
+      ui.screen === "setup" || ui.screen === "welcome",
+    );
     const headerLabel = document.getElementById("headerLabel");
     if (headerLabel) {
       headerLabel.textContent =
-        ui.screen === "setup" || ui.screen === "loading"
+        ui.screen === "setup" || ui.screen === "welcome" || ui.screen === "loading"
           ? ""
           : isFixture
             ? "Synthetic fixture"
@@ -887,17 +1153,21 @@
     }
     renderNav(["home", "progress", "profile", "caughtup"].indexOf(ui.screen) !== -1);
 
-    if (ui.screen === "setup") return renderSetup();
-    if (ui.screen === "loading") return renderTransition();
-    if (ui.screen === "transition") return renderTransition();
-    if (ui.screen === "loaderror") return renderLoadError();
-    if (ui.screen === "home") return renderHome();
-    if (ui.screen === "progress") return renderProgress();
-    if (ui.screen === "profile") return renderProfile();
-    if (ui.screen === "goal") return renderGoalReached();
-    if (ui.screen === "caughtup") return renderCaughtUp();
-    if (ui.screen === "scoring") return renderScoring();
-    return renderHome();
+    let result;
+    if (ui.screen === "welcome") result = renderWelcome();
+    else if (ui.screen === "setup") result = renderSetup();
+    else if (ui.screen === "loading") result = renderTransition();
+    else if (ui.screen === "transition") result = renderTransition();
+    else if (ui.screen === "loaderror") result = renderLoadError();
+    else if (ui.screen === "home") result = renderHome();
+    else if (ui.screen === "progress") result = renderProgress();
+    else if (ui.screen === "profile") result = renderProfile();
+    else if (ui.screen === "goal") result = renderGoalReached();
+    else if (ui.screen === "caughtup") result = renderCaughtUp();
+    else if (ui.screen === "scoring") result = renderScoring();
+    else result = renderHome();
+    maybeReloadForServiceWorkerUpdate();
+    return result;
   }
 
   function renderNav(show) {
@@ -967,12 +1237,135 @@
     return ui.namePrefill;
   }
 
+  const shareIcon =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 15V2m-5 5 5-5 5 5M7 10H4v12h16V10h-3"/></svg>';
+  const iosSteps = [
+    [
+      "Open the Share menu",
+      "In Safari, tap the Share icon. On some versions, open the More (…) menu first.",
+    ],
+    ["Add to Home Screen", "Scroll down in the Share menu and tap Add to Home Screen."],
+    [
+      "Confirm installation",
+      "Keep the name FractureScore. If shown, enable Open as Web App, then tap Add.",
+    ],
+    ["Open FractureScore", "Return to your Home screen and tap the FractureScore icon."],
+  ];
+
+  function renderWelcome() {
+    const art = [
+      '<div class="mock-address">auveenhajar.github.io</div><div class="mock-page"><div class="mini-brand">◈</div><b>FractureScore</b></div><div class="mock-toolbar"><span>‹</span><span>›</span><span class="tap-target">' +
+        shareIcon +
+        "</span><span>▢</span></div>",
+      '<div class="mock-page"><div class="mini-brand">◈</div><b>FractureScore</b></div><div class="mock-sheet"><div class="handle"></div><div class="mock-line">Copy</div><div class="mock-line">Add Bookmark</div><div class="mock-line tap-target">Add to Home Screen <b>⊞</b></div></div>',
+      '<div class="mock-top"><span>Cancel</span><b class="tap-target">Add</b></div><h3>Add to Home Screen</h3><div class="mock-line"><div class="mini-brand">◈</div> FractureScore</div><div class="mock-line">Open as Web App <span>●</span></div>',
+      '<div class="mock-home"><div class="home-icon tap-target"><img src="icon.png" alt=""><small>FractureScore</small></div></div>',
+    ];
+    let body;
+    if (!ui.welcomeDevice) {
+      body =
+        '<h2>FractureScore</h2><p class="muted">Independent fracture healing assessments, wherever you are.</p>' +
+        '<h3 class="install-heading">Install on your phone</h3>' +
+        '<button class="role-choice" type="button" data-action="welcome-device" data-device="iphone"><b>iPhone</b><small>Install using Safari</small><span>→</span></button>' +
+        '<button class="role-choice" type="button" data-action="welcome-device" data-device="android"><b>Android</b><small>Install using Chrome</small><span>→</span></button>';
+    } else if (ui.welcomeDevice === "iphone") {
+      body =
+        '<button class="install-back" type="button" data-action="welcome-device" data-device="">← Choose device</button>' +
+        "<h2>Install on iPhone</h2><p class=\"muted\">Follow these four steps in Safari.</p>" +
+        iosSteps
+          .map(function (step, index) {
+            return (
+              '<section class="install-card"><small>STEP ' +
+              (index + 1) +
+              " OF 4</small><h3>" +
+              esc(step[0]) +
+              '</h3><p class="muted">' +
+              esc(step[1]) +
+              '</p><div class="phone-demo" aria-hidden="true">' +
+              art[index] +
+              "</div></section>"
+            );
+          })
+          .join("");
+    } else {
+      body =
+        '<button class="install-back" type="button" data-action="welcome-device" data-device="">← Choose device</button>' +
+        "<h2>Install on Android</h2>" +
+        '<button class="primary auth-button" type="button" data-action="install-android">Install FractureScore ↓</button>' +
+        '<div id="androidFallback" class="install-steps" hidden>Open Chrome’s ⋮ menu, choose <b>Install app</b> or <b>Add to Home screen</b>, then confirm.</div>' +
+        '<p id="installStatus" role="status"></p>';
+    }
+    appRoot.innerHTML =
+      '<section class="auth-shell install-shell"><div class="auth-brand">◈</div>' +
+      body +
+      "</section>";
+  }
+
+  function finishWelcome() {
+    safeSetStorage(INSTALL_STORAGE_KEY, "1");
+    ui.welcomeDevice = "";
+    if (ui.screen !== "welcome") return;
+    if (isFixture) {
+      ui.transitionMessage = "Loading synthetic fixture preview…";
+      ui.screen = "loading";
+      renderAll();
+      fetchInitial();
+      return;
+    }
+    ui.transitionMessage = "Loading reviewer workspace…";
+    ui.screen = "loading";
+    renderAll();
+    restoreReviewerSession();
+  }
+
+  function safeSetStorage(key, value) {
+    return storageSet(key, value);
+  }
+
+  async function installAndroid() {
+    if (!installPrompt) {
+      const fallback = document.getElementById("androidFallback");
+      if (fallback) fallback.hidden = false;
+      return;
+    }
+    const prompt = installPrompt;
+    installPrompt = null;
+    try {
+      await prompt.prompt();
+      const choice = await prompt.userChoice;
+      const status = document.getElementById("installStatus");
+      if (choice && choice.outcome === "accepted") {
+        safeSetStorage(INSTALL_STORAGE_KEY, "1");
+        if (status) status.textContent = "Open FractureScore from your home screen.";
+      } else if (status) {
+        status.textContent =
+          "Installation cancelled. You can try again using the Chrome menu.";
+      }
+    } catch (error) {
+      const fallback = document.getElementById("androidFallback");
+      if (fallback) fallback.hidden = false;
+    }
+  }
+
+  function handleBeforeInstallPrompt(event) {
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    installPrompt = event || null;
+  }
+
+  function handleAppInstalled() {
+    safeSetStorage(INSTALL_STORAGE_KEY, "1");
+    const status = document.getElementById("installStatus");
+    if (status) status.textContent = "Open FractureScore from your home screen.";
+    if (ui.screen === "welcome") finishWelcome();
+  }
+
   function renderSetup() {
     const message = ui.setupMessage
       ? '<p id="setupError" class="note-bubble" role="alert">' + esc(ui.setupMessage) + "</p>"
       : "";
     if (!isFixture) {
-      const namePrefill = consumeNamePrefillFragment();
+      const namePrefill =
+        consumeNamePrefillFragment() || loadStoredSetupPrefill() || "";
       appRoot.innerHTML =
         '<section class="auth-shell"><div class="auth-brand">◈</div>' +
         "<h2>Reviewer sign in</h2>" +
@@ -1057,7 +1450,6 @@
   function renderHome() {
     const progress = ui.progressAvailable ? ui.progress : null;
     const goalStatus = FS.dailyGoalStatus(progress);
-    const authoritative = progressIsAuthoritative(progress);
     const hasTask = !!(ui.task && ui.task.status === "stage") || ui.previewAvailable;
     const started = !!(progress && progress.completedTasks > 0);
     const startLabel = hasTask
@@ -1065,196 +1457,7 @@
         ? "Continue Scoring →"
         : "Start Scoring →"
       : modeText("No fixture assessments currently available", "No assessments currently available");
-    let progressCard;
-    if (progress) {
-      let goalBlock = "";
-      if (goalStatus.available) {
-        if (!goalStatus.hasGoal) {
-          goalBlock =
-            '<div class="goal"><p class="muted">No recommended daily goal is set. Eligible assessments remain available without a daily cap.</p></div>';
-        } else {
-          let tagText;
-          let goalCopy;
-          if (goalStatus.reached) {
-            tagText = "Daily goal reached!";
-            goalCopy =
-              goalStatus.extra > 0
-                ? "Recommended daily goal reached — " +
-                  goalStatus.extra +
-                  " beyond the recommended goal, with no cap."
-                : "Recommended daily goal reached! You can keep scoring or finish for today.";
-          } else {
-            tagText = goalStatus.percent + "% of recommended daily goal";
-            goalCopy =
-              "Recommended daily goal — not a cap. You can continue beyond it whenever you like.";
-          }
-          goalBlock =
-            '<div class="goal"><div class="row"><b>Today\'s progress</b><span class="tag">' +
-            esc(tagText) +
-            '</span></div><div class="metric" style="margin-top:8px">' +
-            goalStatus.completed +
-            " / " +
-            goalStatus.goal +
-            "</div>" +
-            bar(goalStatus.percent, 100) +
-            '<p class="muted">' +
-            esc(goalCopy) +
-            "</p></div>";
-        }
-      }
-      const progressTitle = authoritative ? "Participation" : "Participation preview";
-      const progressTag = authoritative
-        ? "Authoritative research progress"
-        : "Non-authoritative fixture data";
-      const completedLabel = modeText(
-        progress.completedTasks +
-          " of " +
-          progress.assignedTasks +
-          " fixture assessments completed",
-        progress.completedTasks + " of " + progress.assignedTasks + " assessments completed",
-      );
-      const remainingLabel = modeText(
-        progress.remainingTasks + " remaining in this preview",
-        progress.remainingTasks + " remaining",
-      );
-      const scheduledLabel = modeText(
-        typeof progress.futureScheduledTasks === "number"
-          ? progress.futureScheduledTasks + " scheduled for later in this preview"
-          : "",
-        typeof progress.futureScheduledTasks === "number"
-          ? progress.futureScheduledTasks + " scheduled for later"
-          : "",
-      );
-      const progressNote = authoritative
-        ? '<p class="fixture-note">Authoritative research progress from the study server. ' +
-          (goalStatus.available
-            ? "Daily goal progress is participation-only and is not a cap."
-            : "Participation counts are shown for your own progress only.") +
-          "</p>"
-        : '<p class="fixture-note">Synthetic fixture preview only — not authoritative and not research progress. ' +
-          "Not for research counting, exposure ledgers, scheduling, or notifications. " +
-          (goalStatus.available
-            ? "Daily goal progress is non-authoritative fixture data; daily streak counts are not provided by this local fixture."
-            : "Daily streaks are not provided by this fixture.") +
-          "</p>";
-      progressCard =
-        '<div class="card"><div class="row"><b>' +
-        esc(progressTitle) +
-        '</b><span class="tag">' +
-        esc(progressTag) +
-        "</span></div>" +
-        '<div class="progress-tile" style="margin-top:12px">' +
-        fireArt(progress.completedTasks) +
-        "<div><h3>" +
-        esc(completedLabel) +
-        '</h3><p class="muted">' +
-        esc(remainingLabel) +
-        "</p>" +
-        (scheduledLabel ? '<p class="muted">' + esc(scheduledLabel) + "</p>" : "") +
-        "</div></div>" +
-        bar(progress.completedTasks, progress.assignedTasks) +
-        goalBlock +
-        progressNote +
-        "</div>";
-    } else {
-      progressCard =
-        '<div class="card"><b>' +
-        esc(modeText("Participation preview", "Participation")) +
-        '</b><p class="muted" style="margin-top:8px">' +
-        esc(
-          modeText(
-            "Non-authoritative fixture participation preview is unavailable right now.",
-            "Participation progress is unavailable right now.",
-          ),
-        ) +
-        "</p></div>";
-    }
-    const reconcileCard = ui.reconcileWarning
-      ? '<div class="card"><b>Expiry check</b>' +
-        '<p class="muted" style="margin-top:8px">Expiry check could not be confirmed. Your assessment list may be out of date.</p>' +
-        '<div class="actions"><button type="button" class="workspace-action" data-action="retry-reconcile">Retry expiry check</button></div></div>'
-      : "";
-    const welcomeCopy = modeText(
-      "Synthetic fixture preview — not production and not reviewed for research use.",
-      "Reviewer workspace.",
-    );
-    appRoot.innerHTML =
-      '<div class="welcome"><h2>FractureScore assessment</h2>' +
-      "<p>" +
-      esc(welcomeCopy) +
-      "</p></div>" +
-      '<button class="primary start" type="button" data-action="start"' +
-      (hasTask ? "" : " disabled") +
-      ">" +
-      startLabel +
-      "</button>" +
-      reconcileCard +
-      progressCard +
-      (hasTask ? "" : '<div class="card">' + esc(noAssessmentCopy(progress)) + "</div>");
-  }
-
-  function renderProgress() {
-    const progress = ui.progressAvailable ? ui.progress : null;
-    const goalStatus = FS.dailyGoalStatus(progress);
-    const authoritative = progressIsAuthoritative(progress);
-    let tiles;
-    if (progress) {
-      tiles =
-        '<div class="progress-tiles">' +
-        '<div class="card progress-tile">' +
-        statArt("clipboard") +
-        '<div><small>' +
-        (authoritative ? "Completed" : "Completed (fixture)") +
-        '</small><div class="metric">' +
-        progress.completedTasks +
-        "</div></div></div>" +
-        '<div class="card progress-tile">' +
-        statArt("calendar") +
-        '<div><small>' +
-        (authoritative ? "Remaining" : "Remaining (fixture)") +
-        '</small><div class="metric">' +
-        progress.remainingTasks +
-        "</div></div></div>" +
-        '<div class="card progress-tile">' +
-        statArt("clipboard") +
-        '<div><small>' +
-        (authoritative ? "Assigned" : "Assigned (fixture)") +
-        '</small><div class="metric">' +
-        progress.assignedTasks +
-        "</div></div></div>" +
-        (typeof progress.futureScheduledTasks === "number"
-          ? '<div class="card progress-tile">' +
-            statArt("calendar") +
-            '<div><small>' +
-            (authoritative ? "Scheduled for later" : "Scheduled for later (fixture)") +
-            '</small><div class="metric">' +
-            progress.futureScheduledTasks +
-            "</div></div></div>"
-          : "") +
-        "</div>";
-    } else {
-      tiles =
-        '<div class="card">' +
-        esc(
-          modeText(
-            "Fixture participation preview is unavailable right now.",
-            "Participation progress is unavailable right now.",
-          ),
-        ) +
-        "</div>";
-    }
-    let availabilityCard = "";
-    if (progress) {
-      const availabilityCopy = progress.hasCurrentTask
-        ? "An assessment is currently available right now."
-        : noAssessmentCopy(progress);
-      availabilityCard =
-        '<div class="card"><b>Current availability</b>' +
-        '<p class="muted" style="margin-top:8px">' +
-        esc(availabilityCopy) +
-        "</p></div>";
-    }
-    let goalCard = "";
+    let goalCard;
     if (progress && goalStatus.available) {
       if (!goalStatus.hasGoal) {
         goalCard =
@@ -1262,88 +1465,162 @@
       } else {
         const tagText = goalStatus.reached
           ? "Daily goal reached!"
-          : goalStatus.percent + "% of recommended daily goal";
-        const goalCopy = goalStatus.reached
-          ? goalStatus.extra > 0
-            ? goalStatus.extra + " beyond the recommended goal — extra participation is welcome and there is no cap."
-            : "Recommended daily goal reached! You can keep scoring or finish for today."
-          : "Recommended daily goal — not a cap. You can continue beyond it whenever you like.";
+          : goalStatus.percent + "% of daily goal";
         goalCard =
-          '<div class="card"><div class="row"><b>' +
-          (authoritative ? "Today's progress" : "Today's progress (fixture)") +
-          '</b><span class="tag">' +
+          '<div class="card"><div class="row"><b>Today\'s assessments</b><span class="tag">' +
           esc(tagText) +
           '</span></div><div class="metric" style="margin-top:8px">' +
           goalStatus.completed +
-          " / " +
+          "/" +
           goalStatus.goal +
-          "</div>" +
-          bar(goalStatus.percent, 100) +
-          '<p class="muted">' +
-          esc(goalCopy) +
-          "</p></div>";
+          '</div><p class="muted">assessments completed today</p>' +
+          bar(goalStatus.completed, goalStatus.goal) +
+          "</div>";
       }
+    } else if (progress) {
+      goalCard =
+        '<div class="card"><p class="muted">' +
+        esc(
+          modeText(
+            "Daily progress is not provided by this fixture.",
+            "Daily progress is unavailable right now.",
+          ),
+        ) +
+        "</p></div>";
+    } else {
+      goalCard =
+        '<div class="card"><p class="muted">' +
+        esc(
+          modeText(
+            "Non-authoritative fixture participation preview is unavailable right now.",
+            "Daily progress is unavailable right now.",
+          ),
+        ) +
+        "</p></div>";
     }
-    const goalNote = authoritative
-      ? "Daily goal progress is participation-only and is not a cap."
-      : goalStatus.available
-        ? "Daily goal progress is a non-authoritative fixture preview; daily streak counts are not provided by this local fixture; none are shown."
-        : "Daily activity and streak summaries are not provided by this local fixture; none are shown.";
-    const heading = authoritative ? "Participation" : "Participation preview";
-    const notice = authoritative
-      ? '<div class="card"><b>Authoritative research progress</b>' +
-        '<p class="muted" style="margin-top:8px">These counts are supplied by the study server for participation feedback only.</p></div>'
-      : '<div class="warning"><b>Non-authoritative synthetic fixture preview.</b> ' +
-        "These counts come from fabricated local fixture data and are not authoritative research progress. " +
-        "Do not use for research counting, exposure ledgers, scheduling, or notifications.</div>";
+    let streakCard = "";
+    if (progress && Number.isInteger(progress.streakDays)) {
+      const phrases = progress.streakDays
+        ? ["You’re on a roll.", "Consistency looks good on you.", "Keep that fire burning."]
+        : progress.completedTasks
+          ? ["A fresh spark starts today.", "Even the best fires need rekindling.", "Time to reignite."]
+          : ["Every fire starts with a spark.", "Ready to light the first flame.", "One assessment is all it takes."];
+      const phrase = phrases[Math.floor(Date.now() / 86400000) % phrases.length];
+      streakCard =
+        '<div class="card streak">' +
+        fireArt(progress.streakDays) +
+        "<div><h3>" +
+        progress.streakDays +
+        ' day streak</h3><p class="muted">' +
+        esc(phrase) +
+        "</p></div></div>";
+    }
+    const reconcileCard = ui.reconcileWarning
+      ? '<div class="card"><b>Expiry check</b>' +
+        '<p class="muted" style="margin-top:8px">Expiry check could not be confirmed. Your assessment list may be out of date.</p>' +
+        '<div class="actions"><button type="button" class="workspace-action" data-action="retry-reconcile">Retry expiry check</button></div></div>'
+      : "";
+    const fixtureNote = isFixture
+      ? '<p class="fixture-note">Synthetic fixture preview — non-authoritative fixture data, not research progress.</p>'
+      : "";
     appRoot.innerHTML =
-      '<h2 class="progress-heading">' +
-      esc(heading) +
-      "</h2>" +
-      notice +
-      tiles +
-      availabilityCard +
+      '<div class="welcome"><h2>' +
+      esc(greetingText()) +
+      "</h2></div>" +
+      '<button class="primary start" type="button" data-action="start"' +
+      (hasTask ? "" : " disabled") +
+      ">" +
+      startLabel +
+      "</button>" +
+      reconcileCard +
+      streakCard +
       goalCard +
-      '<p class="fixture-note">' +
-      esc(goalNote) +
-      "</p>";
+      (hasTask ? "" : '<div class="card">' + esc(noAssessmentCopy(progress)) + "</div>") +
+      fixtureNote;
+  }
+
+  function renderProgress() {
+    const progress = ui.progressAvailable ? ui.progress : null;
+    const authoritative = progressIsAuthoritative(progress);
+    let body;
+    if (progress) {
+      const totalLabel = authoritative
+        ? "Total Assessments Completed"
+        : "Total Assessments Completed (fixture)";
+      body =
+        '<div class="progress-tiles"><div class="card progress-tile">' +
+        statArt("clipboard") +
+        "<div><small>" +
+        esc(totalLabel) +
+        '</small><div class="metric">' +
+        progress.completedTasks +
+        "</div></div></div></div>" +
+        '<div class="card"><div class="row"><b>Overall progress</b></div>' +
+        bar(progress.completedTasks, progress.assignedTasks) +
+        '<p class="muted">' +
+        esc(
+          modeText(
+            progress.completedTasks +
+              " / " +
+              progress.assignedTasks +
+              " fixture assessments",
+            progress.completedTasks + " / " + progress.assignedTasks + " assessments",
+          ),
+        ) +
+        '</p><p class="muted">Every completed assessment counts.</p></div>';
+    } else {
+      body =
+        '<div class="card">' +
+        esc(
+          modeText(
+            "Fixture participation preview is unavailable right now.",
+            "Progress is unavailable right now.",
+          ),
+        ) +
+        "</div>";
+    }
+    const fixtureNote = isFixture
+      ? '<p class="fixture-note">Synthetic fixture preview — non-authoritative fixture data, not research progress.</p>'
+      : "";
+    appRoot.innerHTML = '<h2 class="progress-heading">Progress</h2>' + body + fixtureNote;
   }
 
   function renderProfile() {
-    if (!isFixture) {
-      appRoot.innerHTML =
-        '<div class="card profile-card"><button id="avatarButton" type="button" class="avatar-button" ' +
-        'data-action="cycle-avatar" aria-label="Change surgeon animation">' +
-        surgeonArt() +
-        "</button><h2>Reviewer workspace</h2>" +
-        '<p class="muted">Signed in to the configured reviewer service.</p>' +
-        '<button type="button" class="profile-signout" data-action="clear-session">' +
-        '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">' +
-        '<path d="M10 17l5-5-5-5m5 5H3m9-8h7v16h-7"/></svg> Sign out</button></div>' +
-        '<div class="card"><b>Reviewer access</b><p class="muted" style="margin-top:8px">' +
-        "Your workspace is available only to authorized reviewers. Scores and assessment details are sent directly to the study server.</p></div>";
-      return;
-    }
+    const displayName = currentDisplayName();
+    const title = isFixture
+      ? displayName || "Synthetic fixture session"
+      : displayName || "Physician Reviewer";
+    const subtitle = isFixture
+      ? "Physician Reviewer · Fixture preview"
+      : "Physician Reviewer";
+    const signOutLabel = modeText("Clear fixture session", "Sign out");
+    const fixtureWarning = isFixture
+      ? '<div class="card"><b>Fixture warning</b><p class="muted" style="margin-top:8px">' +
+        "This local synthetic preview is not production software and has not been reviewed for research use. " +
+        "Fabricated fixtures only; no live service, credentials, clinical data or real participant information.</p></div>"
+      : "";
     appRoot.innerHTML =
       '<div class="card profile-card"><button id="avatarButton" type="button" class="avatar-button" ' +
       'data-action="cycle-avatar" aria-label="Change surgeon animation">' +
       surgeonArt() +
-      "</button><h2>Synthetic fixture session</h2>" +
-      '<p class="muted">Fixture-only preview · not production authentication</p>' +
+      "</button><h2>" +
+      esc(title) +
+      '</h2><p class="muted">' +
+      esc(subtitle) +
+      "</p>" +
       '<button type="button" class="profile-signout" data-action="clear-session">' +
       '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">' +
-      '<path d="M10 17l5-5-5-5m5 5H3m9-8h7v16h-7"/></svg> Clear fixture session</button></div>' +
-      '<div class="card"><b>Fixture warning</b><p class="muted" style="margin-top:8px">' +
-      "This local synthetic preview is not production software and has not been reviewed for research use. " +
-      "Fabricated fixtures only; no live service, credentials, clinical data or real participant information.</p></div>";
+      '<path d="M10 17l5-5-5-5m5 5H3m9-8h7v16h-7"/></svg> ' +
+      esc(signOutLabel) +
+      "</button></div>" +
+      fixtureWarning;
   }
 
   function renderCaughtUp() {
     const progress = ui.progressAvailable ? ui.progress : null;
-    const note = modeText(
-      '<p class="fixture-note">Participation shown elsewhere is a non-authoritative fixture preview.</p>',
-      "",
-    );
+    const note = isFixture
+      ? '<p class="fixture-note">Synthetic fixture preview — non-authoritative fixture data.</p>'
+      : "";
     appRoot.innerHTML =
       '<div class="card"><h2>No assessments currently available</h2>' +
       "<p>" +
@@ -1359,18 +1636,15 @@
       ui.screen = "home";
       return renderHome();
     }
-    const authoritative = progressIsAuthoritative(ui.progressAvailable ? ui.progress : null);
     const extraCopy =
       status.extra > 0
         ? " You have completed " +
           status.extra +
-          " beyond the recommended goal — extra participation is welcome and there is no cap."
+          " beyond the daily goal — extra participation is always welcome."
         : " There is no cap — you can keep scoring while assessments are available.";
-    const goalNote = authoritative
-      ? '<p class="fixture-note">Authoritative research progress from the study server. ' +
-        "Daily goal progress is participation-only.</p>"
-      : '<p class="fixture-note">Synthetic fixture preview only — non-authoritative fixture data and not research progress. ' +
-        "Daily goal progress is participation-only.</p>";
+    const fixtureNote = isFixture
+      ? '<p class="fixture-note">Synthetic fixture preview only — non-authoritative fixture data, not research progress.</p>'
+      : "";
     appRoot.innerHTML =
       '<div class="card streak goal-card">' +
       fireArt(status.completed) +
@@ -1379,16 +1653,18 @@
       status.completed +
       " / " +
       status.goal +
-      " assessments today.</p>" +
-      '<p class="muted">' +
+      ' assessments today.</p><p class="muted">' +
       esc(extraCopy.trim()) +
       "</p></div></div>" +
-      '<div class="card"><div class="row"><b>Today\'s progress</b>' +
-      '<span class="tag">Recommended daily goal</span></div>' +
-      bar(status.percent, 100) +
-      '<p class="muted">Keep going with Continue scoring, or finish for today. ' +
-      "You can resume later today — this daily goal congratulation is shown only once per day.</p>" +
-      goalNote +
+      '<div class="card"><div class="row"><b>Today\'s assessments</b>' +
+      '<span class="tag">Daily goal reached!</span></div>' +
+      bar(status.completed, status.goal) +
+      '<p class="muted">' +
+      status.completed +
+      "/" +
+      status.goal +
+      " assessments completed today</p>" +
+      fixtureNote +
       "</div>" +
       '<div class="actions">' +
       '<button type="button" class="primary" data-action="continue-scoring">Continue scoring →</button>' +
@@ -1500,11 +1776,17 @@
       '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V5m0 7h7"/></svg> Reset view</button>' +
       "</div></div>" +
       '<div class="card rating-card"><div id="scoring"></div>' +
+      '<div class="comment-field" id="commentField"><label class="note-label" id="commentLabel" for="comment">Comments (optional).</label>' +
+      '<textarea id="comment" name="comment" rows="3" maxlength="' +
+      FS.MAX_COMMENT_LENGTH +
+      '" placeholder="Image quality or scoring concern">' +
+      esc(ui.comment || "") +
+      '</textarea><p id="commentHelp" class="note-bubble" role="status" hidden>' +
+      "Please explain why the selected cortex or cortices cannot be scored.</p></div>" +
       '<div id="submitNotice" class="warning" role="status" hidden></div>' +
       '<div class="row rating-footer" style="margin-top:16px"><div id="scoringStatus" class="muted"></div>' +
       '<button id="submit" type="button" class="primary" data-action="submit">Submit &amp; next →</button></div>' +
-      '<small class="keyboard-hint"><span>Score using <kbd>1–4</kbd> or <kbd>N</kbd></span>' +
-      "<span>Press <kbd>Enter</kbd> to submit</span></small></div>";
+      "</div>";
 
     beginStageTelemetry(task);
     document.querySelectorAll(".view").forEach(bindRadiographViewer);
@@ -1552,6 +1834,15 @@
       contrastInput.addEventListener("input", function (event) {
         ui.viewer.contrast = Number(event.target.value);
         updateView();
+      });
+    }
+    const commentInput = document.getElementById("comment");
+    if (commentInput) {
+      commentInput.value = ui.comment || "";
+      commentInput.addEventListener("input", function (event) {
+        ui.comment = event.target.value;
+        syncCommentField();
+        syncSubmitButton();
       });
     }
     syncAssetErrorBanner();
@@ -1634,11 +1925,18 @@
             function (value) {
               const active = selected === value;
               const attrValue = value === "N/A" ? "N/A" : String(value);
+              const valueLabel =
+                value === "N/A"
+                  ? "N/A, " + FS.SCORE_LABELS["N/A"]
+                  : String(value) + ", " + FS.SCORE_LABELS[value];
+              const ariaLabel = meta.name + ", " + meta.view + ", " + valueLabel;
               return (
                 '<button type="button" class="' +
                 (active ? "active" : "") +
                 '" aria-pressed="' +
                 active +
+                '" aria-label="' +
+                esc(ariaLabel) +
                 '" data-action="choose-score" data-cortex="' +
                 esc(cortex) +
                 '" data-score="' +
@@ -1647,31 +1945,62 @@
                 (locked ? " disabled" : "") +
                 "><strong>" +
                 (value === "N/A" ? "N/A" : value) +
-                "</strong><span>" +
-                esc(FS.SCORE_LABELS[value]) +
-                "</span></button>"
+                "</strong></button>"
               );
             },
           ).join("");
           const definition =
             selected === undefined || selected === null
-              ? "Select a score to see its definition."
-              : FS.MOBILE_LABELS[selected];
+              ? "Select a score to view its definition."
+              : FS.SCORE_LABELS[selected];
           return (
-            '<div class="cortex-row"><div><span class="cortex-name">' +
+            '<div class="cortex-row"><div><span class="cortex-name" id="cortex-name-' +
+            esc(cortex) +
+            '">' +
             esc(meta.name) +
-            '</span><span class="cortex-view">' +
+            '</span><span class="cortex-view" id="cortex-view-' +
+            esc(cortex) +
+            '">' +
             esc(meta.view) +
-            '</span></div><div class="score-wrap"><div class="score">' +
+            '</span></div><div class="score-wrap"><div class="score" role="group" aria-labelledby="cortex-name-' +
+            esc(cortex) +
+            " cortex-view-" +
+            esc(cortex) +
+            '">' +
             buttons +
-            '</div><p class="mobile-definition">' +
+            '</div><p class="score-helper">' +
             esc(definition) +
             "</p></div></div>"
           );
         },
       )
       .join("");
+    syncCommentField();
     syncSubmitButton();
+  }
+
+  function syncCommentField() {
+    const field = document.getElementById("commentField");
+    const label = document.getElementById("commentLabel");
+    const input = document.getElementById("comment");
+    const help = document.getElementById("commentHelp");
+    if (!field || !label || !input || !help) return;
+    const task = ui.task;
+    const required = !!(
+      task &&
+      task.status === "stage" &&
+      FS.hasUnassessable(task.cortices, ui.scores)
+    );
+    field.classList.toggle("comment-required", required);
+    label.textContent = required ? "Comments (required)." : "Comments (optional).";
+    input.disabled = !!(ui.busy || ui.pending);
+    input.required = required;
+    input.setAttribute(
+      "aria-invalid",
+      required && !String(ui.comment || "").trim() ? "true" : "false",
+    );
+    help.hidden = !required;
+    if (input.value !== (ui.comment || "")) input.value = ui.comment || "";
   }
 
   function syncSubmitButton() {
@@ -1681,7 +2010,13 @@
     if (!button || !task || task.status !== "stage") return;
     const loaded = FS.allViewsLoaded(ui.viewLoad, task.views);
     const failed = FS.anyViewError(ui.viewLoad, task.views);
-    const allowed = FS.submissionAllowed(ui.viewLoad, task.views, task.cortices, ui.scores);
+    const allowed = FS.submissionAllowed(
+      ui.viewLoad,
+      task.views,
+      task.cortices,
+      ui.scores,
+      ui.comment,
+    );
     button.disabled = ui.busy || !!ui.pending || !allowed;
     button.textContent = ui.busy ? "Please wait…" : "Submit & next →";
     if (status) {
@@ -1775,6 +2110,9 @@
   function showTab(tab) {
     if (ui.busy) return;
     if (["home", "progress", "profile"].indexOf(tab) === -1) return;
+    if (tab === "profile" && ui.tab !== "profile") {
+      ui.avatarScene = (ui.avatarScene + 1 + Math.floor(Math.random() * 4)) % 5;
+    }
     revokeAssetUrls();
     ui.assetGeneration = (ui.assetGeneration || 0) + 1;
     ui.tab = tab;
@@ -1979,6 +2317,7 @@
     ui.recoveryConfirmed = null;
     ui.notice = null;
     ui.scores = {};
+    ui.comment = "";
     ui.scoringSession = false;
     ui.tab = "home";
     ui.screen = "home";
@@ -1998,13 +2337,14 @@
     ) {
       return;
     }
-    if (hasSelections() && !window.confirm("Discard this unfinished assessment?")) return;
+    if (hasDraft() && !window.confirm("Discard this unfinished assessment?")) return;
     revokeAssetUrls();
     ui.assetGeneration = (ui.assetGeneration || 0) + 1;
     ui.pending = null;
     ui.recoveryConfirmed = null;
     ui.notice = null;
     ui.scores = {};
+    ui.comment = "";
     if (ui.task && ui.task.status === "stage") {
       ui.viewLoad = FS.initialViewStates(ui.task.views);
       ui.viewer = {
@@ -2027,6 +2367,8 @@
   async function clearSession() {
     if (ui.busy) return;
     ui.namePrefill = "";
+    clearSetupPrefill();
+    clearReviewerDisplayName();
     if (!isFixture) {
       ui.busy = true;
       try {
@@ -2127,6 +2469,8 @@
       showSetup("Sign-in failed. Check your reviewer name and access key.");
       return;
     }
+    saveReviewerDisplayName(name);
+    clearSetupPrefill();
     ui.namePrefill = "";
     resetTelemetrySession();
     ui.goalCelebrated = null;
@@ -2165,7 +2509,7 @@
     if (ui.busy) return;
     if (
       opts.confirmFirst &&
-      hasSelections() &&
+      hasDraft() &&
       !window.confirm("Reload this assessment? Unsubmitted selections will be cleared.")
     ) {
       return;
@@ -2176,6 +2520,7 @@
     ui.busy = true;
     ui.task = null;
     ui.scores = {};
+    ui.comment = "";
     ui.viewLoad = {};
     ui.pending = null;
     ui.recoveryConfirmed = null;
@@ -2270,7 +2615,15 @@
     if (ui.busy || ui.pending || ui.screen !== "scoring" || !ui.task || ui.task.status !== "stage") {
       return;
     }
-    if (!FS.submissionAllowed(ui.viewLoad, ui.task.views, ui.task.cortices, ui.scores)) {
+    if (
+      !FS.submissionAllowed(
+        ui.viewLoad,
+        ui.task.views,
+        ui.task.cortices,
+        ui.scores,
+        ui.comment,
+      )
+    ) {
       syncSubmitButton();
       return;
     }
@@ -2285,7 +2638,13 @@
       refreshScoringFeedback();
       return;
     }
-    const payload = FS.buildSubmission(ui.task.stage, key, ui.task.cortices, ui.scores);
+    const payload = FS.buildSubmission(
+      ui.task.stage,
+      key,
+      ui.task.cortices,
+      ui.scores,
+      ui.comment,
+    );
     if (!payload) {
       ui.notice = {
         kind: "invalid",
@@ -2338,6 +2697,7 @@
       ui.notice = null;
       ui.task = null;
       ui.scores = {};
+      ui.comment = "";
       ui.viewLoad = {};
       ui.scoringSession = false;
       ui.loadError = "This assessment is no longer available. Load the current assessment to continue.";
@@ -2625,6 +2985,7 @@
     ui.notice = null;
     ui.task = null;
     ui.scores = {};
+    ui.comment = "";
     ui.viewLoad = {};
     ui.busy = true;
     ui.transitionMessage = "Saved. Updating progress…";
@@ -3139,6 +3500,13 @@
   // ===== Event wiring =====
 
   function handleAction(action, element) {
+    if (action === "welcome-device") {
+      ui.welcomeDevice = element.dataset.device || "";
+      renderAll();
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (action === "install-android") return installAndroid();
     if (action === "start") return startScoring();
     if (action === "continue-scoring") return continueScoring();
     if (action === "finish-day") return finishDay();
@@ -3197,6 +3565,10 @@
       );
       return;
     }
+    // A restored session is authoritative over any #name= setup prefill:
+    // discard the setup-only prefill and load the signed-in local name.
+    clearSetupPrefill();
+    ui.reviewerName = loadStoredDisplayName();
     resetTelemetrySession();
     ui.goalCelebrated = null;
     ui.progress = null;
@@ -3224,11 +3596,27 @@
     window.addEventListener("resize", requestTelemetryFlush);
     window.addEventListener("pagehide", revokeAssetUrls);
     window.addEventListener("beforeunload", revokeAssetUrls);
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
     if (typeof RT.onSessionChange === "function") {
       RT.onSessionChange(handleRuntimeSessionChange);
     }
     ensureTelemetry();
     syncFixtureChrome();
+    registerServiceWorker();
+    ui.reviewerName = isFixture ? "" : loadStoredDisplayName();
+    if (!isFixture) {
+      const prefill = consumeNamePrefillFragment();
+      if (prefill) saveSetupPrefill(prefill);
+    }
+    const onboarding = resolveOnboarding();
+    if (onboarding.show) {
+      ui.welcomeDevice = "";
+      ui.screen = "welcome";
+      renderAll();
+      window.scrollTo(0, 0);
+      return;
+    }
     if (isFixture) {
       ui.transitionMessage = "Loading synthetic fixture preview…";
       ui.screen = "loading";
@@ -3236,7 +3624,6 @@
       fetchInitial();
       return;
     }
-    consumeNamePrefillFragment();
     ui.transitionMessage = "Loading reviewer workspace…";
     ui.screen = "loading";
     renderAll();

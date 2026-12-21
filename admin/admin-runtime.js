@@ -768,7 +768,10 @@
     if (!isValidDisplayName(fullName)) {
       return null;
     }
-    return base + "#name=" + encodeURIComponent(fullName.trim());
+    // validated reviewerAppUrl has no query/fragment; still join carefully if
+    // a future accepted config ever carries a query string.
+    const separator = base.indexOf("?") === -1 ? "?" : "&";
+    return base + separator + "welcome=1#name=" + encodeURIComponent(fullName.trim());
   }
 
   function describeAuthFailure() {

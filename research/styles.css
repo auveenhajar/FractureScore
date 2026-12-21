@@ -754,19 +754,6 @@ body {
   border-radius: 10px;
   min-height: 46px;
 }
-.keyboard-hint {
-  display: block;
-  margin-top: 10px;
-  font-size: 12px;
-}
-.keyboard-hint kbd {
-  font: inherit;
-  font-weight: 650;
-  background: #eef3f7;
-  border: 1px solid #dbe5ed;
-  border-radius: 4px;
-  padding: 2px 5px;
-}
 @media (max-width: 700px) {
   .rating-card {
     padding: 16px;
@@ -857,10 +844,6 @@ body:not(.surgeon, .auth-screen) main {
 .mobile-definition {
   display: none;
 }
-.keyboard-hint span {
-  display: block;
-  margin: 5px 0;
-}
 .review-nav {
   position: fixed;
   bottom: 0;
@@ -925,16 +908,12 @@ body:not(.surgeon, .auth-screen) main {
   .rating-card .score button {
     min-height: 48px;
   }
-  .keyboard-hint {
-    line-height: 1.6;
-  }
   .surgeon header h1 {
     font-size: 20px;
   }
 }
 @media (pointer: coarse) {
-  .zoom-control,
-  .keyboard-hint {
+  .zoom-control {
     display: none !important;
   }
 }
@@ -2130,4 +2109,79 @@ header h1 {
   margin: 8px 0 0;
   padding-left: 18px;
   font-size: 12px;
+}
+
+/* ===== FS-36 redesign additions (local preview + production static copy) ===== */
+.progress-tiles {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.score-helper {
+  display: block;
+  margin: 7px 0 0;
+  min-height: 16px;
+  font-size: 12px;
+  color: #607782;
+}
+.comment-field {
+  margin-top: 20px;
+}
+.comment-field .note-label {
+  margin: 0 0 8px;
+}
+.rating-card #comment {
+  display: block;
+  width: 100%;
+  min-height: 65px;
+  padding: 10px;
+  border: 1px solid #ccdadd;
+  border-radius: 8px;
+  background: #f9fbfd;
+  color: #18313c;
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+.rating-card #comment:focus {
+  outline: 2px solid #79b7bc;
+  outline-offset: 1px;
+}
+.comment-field.comment-required .note-label {
+  color: #b42335;
+}
+.comment-field.comment-required #comment {
+  border-color: #d46a76;
+  background: #fff8f8;
+}
+.comment-field.comment-required #comment:focus {
+  outline-color: #d46a76;
+}
+.comment-field .note-bubble {
+  margin: 8px 0 0;
+}
+@media (max-width: 600px) {
+  .rating-card {
+    padding: 16px;
+  }
+  .welcome h2 {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ===== FS-36 cycle 2 overflow safety ===== */
+.profile-card,
+.welcome,
+.auth-shell,
+.install-card {
+  min-width: 0;
+}
+.welcome h2,
+.profile-card h2,
+.auth-shell h2,
+.auth-shell h3,
+.install-shell h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

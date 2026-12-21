@@ -41,6 +41,10 @@
   const STAGE_RE = /^[0-9a-f]{32}$/;
   const ASSET_RE = /^[0-9a-f]{32}$/;
   const MAX_REQUEST_KEY = 128;
+  const MAX_COMMENT_LENGTH = 2000;
+  const MAX_DISPLAY_NAME_LENGTH = 200;
+  const STUDY_DAY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  const STUDY_TIMEZONE_RE = /^[A-Za-z][A-Za-z0-9_+\-]*(?:\/[A-Za-z0-9_+\-]+)*$/;
   const EVENT_TYPES = ["stage_opened", "image_displayed", "page_hidden", "page_visible"];
   const DEVICE_CATEGORIES = ["desktop", "mobile", "tablet"];
   const MAX_CLIENT_SEQ = 1000000;
@@ -54,6 +58,95 @@
 
   function isAnswered(value) {
     return value === 1 || value === 2 || value === 3 || value === 4 || value === "N/A";
+  }
+
+  function isValidStudyDay(value) {
+    if (typeof value !== "string" || !STUDY_DAY_RE.test(value)) return false;
+    const year = Number(value.slice(0, 4));
+    const month = Number(value.slice(5, 7));
+    const day = Number(value.slice(8, 10));
+    if (year < 1 || month < 1 || month > 12) return false;
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day >= 1 && day <= days[month - 1];
+  }
+
+  function isValidStudyTimezone(value) {
+    if (typeof value !== "string" || !value || value.length > 64) return false;
+    if (value !== value.trim()) return false;
+    return STUDY_TIMEZONE_RE.test(value);
+  }
+
+  /*
+   * Sanitize an optional display name from the study server/preview or the
+   * local login field. Rejects empty, overlong and control/bidi/zero-width
+   * values instead of inventing a fallback.
+   */
+  function sanitizeDisplayName(value) {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > MAX_DISPLAY_NAME_LENGTH) return null;
+    if (/[\u0000-\u001F\u007F-\u009F]/.test(trimmed)) return null;
+    if (/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/.test(trimmed)) return null;
+    if (trimmed.indexOf("\u2028") !== -1 || trimmed.indexOf("\u2029") !== -1) return null;
+    return trimmed;
+  }
+
+  /*
+   * Resolve the signed-in display name only from authenticated/server or
+   * previously signed-in local storage. Setup prefill is deliberately not
+   * accepted here so a personalized link cannot masquerade as an active
+   * session identity.
+   */
+  function resolveSignedInDisplayName(progressDisplayName, storedDisplayName) {
+    const fromProgress = sanitizeDisplayName(progressDisplayName);
+    if (fromProgress) return fromProgress;
+    const fromStorage = sanitizeDisplayName(storedDisplayName);
+    return fromStorage || "";
+  }
+
+  function hasUnassessable(applicable, scores) {
+    if (!Array.isArray(applicable) || !scores || typeof scores !== "object") return false;
+    for (let i = 0; i < applicable.length; i++) {
+      if (scores[applicable[i]] === "N/A") return true;
+    }
+    return false;
+  }
+
+  /*
+   * Validate the optional free-text comment. Any applicable cortex marked
+   * "N/A" makes a non-empty trimmed comment required. Mirrors Edge/Postgres
+   * comment rules: reject NUL/DEL and C0 controls except tab/LF/CR, trim,
+   * then bound trimmed Unicode code points to 2000.
+   */
+  function validateComment(applicable, scores, comment) {
+    const required = hasUnassessable(applicable, scores);
+    if (comment !== undefined && comment !== null && typeof comment !== "string") {
+      return { valid: false, required: required, trimmed: "", reason: "type" };
+    }
+    const raw = typeof comment === "string" ? comment : "";
+    for (let i = 0; i < raw.length; i++) {
+      const code = raw.charCodeAt(i);
+      if (
+        code === 0x00 ||
+        (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+        code === 0x7f
+      ) {
+        return { valid: false, required: required, trimmed: "", reason: "control" };
+      }
+    }
+    const trimmed = raw.trim();
+    if (required && !trimmed) {
+      return { valid: false, required: required, trimmed: trimmed, reason: "required" };
+    }
+    let chars = 0;
+    for (const character of trimmed) {
+      chars += 1;
+      if (chars > MAX_COMMENT_LENGTH) {
+        return { valid: false, required: required, trimmed: trimmed, reason: "too_long" };
+      }
+    }
+    return { valid: true, required: required, trimmed: trimmed, reason: null };
   }
 
   function isValidRequestKey(key) {
@@ -196,6 +289,31 @@
       if (payload.completed_today > payload.completed_tasks) return null;
       result.completedToday = payload.completed_today;
     }
+    // Optional authoritative study-day fields. Invalid values reject the
+    // progress payload rather than being guessed or fabricated client-side.
+    if (payload.streak_days !== undefined) {
+      if (
+        !Number.isInteger(payload.streak_days) ||
+        payload.streak_days < 0 ||
+        payload.streak_days > payload.completed_tasks
+      ) {
+        return null;
+      }
+      result.streakDays = payload.streak_days;
+    }
+    if (payload.study_day !== undefined) {
+      if (!isValidStudyDay(payload.study_day)) return null;
+      result.studyDay = payload.study_day;
+    }
+    if (payload.study_timezone !== undefined) {
+      if (!isValidStudyTimezone(payload.study_timezone)) return null;
+      result.studyTimezone = payload.study_timezone;
+    }
+    if (payload.display_name !== undefined) {
+      const displayName = sanitizeDisplayName(payload.display_name);
+      if (!displayName) return null;
+      result.displayName = displayName;
+    }
     return result;
   }
 
@@ -236,10 +354,10 @@
   }
 
   function goalCelebrationKey(dayKey, goal) {
-    if (typeof dayKey !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dayKey)) return null;
+    if (!isValidStudyDay(dayKey)) return null;
     if (!Number.isInteger(goal) || goal <= 0 || goal > 10000) return null;
-    // Celebrate at most once per UTC date; a same-day goal threshold change
-    // does not trigger a second congratulation.
+    // Celebrate at most once per authoritative study day; a same-day goal
+    // threshold change does not trigger a second congratulation.
     return dayKey;
   }
 
@@ -330,8 +448,12 @@
     return false;
   }
 
-  function submissionAllowed(viewStates, views, applicable, scores) {
-    return allViewsLoaded(viewStates, views) && validateScores(applicable, scores).complete;
+  function submissionAllowed(viewStates, views, applicable, scores, comment) {
+    return (
+      allViewsLoaded(viewStates, views) &&
+      validateScores(applicable, scores).complete &&
+      validateComment(applicable, scores, comment).valid
+    );
   }
 
   /*
@@ -423,11 +545,12 @@
   }
 
   /*
-   * Build the exact POST /api/submit body. Only expected_stage, request_key
-   * and the currently applicable cortices are included; "N/A" stays distinct
-   * from an absent cortex.
+   * Build the exact POST /api/submit body. Only expected_stage, request_key,
+   * the currently applicable cortices and an optional trimmed comment are
+   * included; "N/A" stays distinct from an absent cortex. A non-empty comment
+   * is required whenever any applicable cortex is "N/A".
    */
-  function buildSubmission(stage, requestKey, applicable, scores) {
+  function buildSubmission(stage, requestKey, applicable, scores, comment) {
     if (typeof stage !== "string" || !STAGE_RE.test(stage)) return null;
     if (!isValidRequestKey(requestKey)) return null;
     if (!Array.isArray(applicable) || !applicable.length) return null;
@@ -444,11 +567,17 @@
       if (!isAnswered(value)) return null;
       cortices[cortex] = value;
     }
-    return {
+    const commentCheck = validateComment(applicable, scores, comment);
+    if (!commentCheck.valid) return null;
+    const payload = {
       expected_stage: stage,
       request_key: requestKey,
       cortices: cortices,
     };
+    if (commentCheck.trimmed) {
+      payload.comment = commentCheck.trimmed;
+    }
+    return payload;
   }
 
   function buildReceiptPath(pending) {
@@ -735,7 +864,14 @@
     SCORE_VALUES: SCORE_VALUES,
     SCORE_LABELS: SCORE_LABELS,
     MOBILE_LABELS: MOBILE_LABELS,
+    MAX_COMMENT_LENGTH: MAX_COMMENT_LENGTH,
     isAnswered: isAnswered,
+    isValidStudyDay: isValidStudyDay,
+    isValidStudyTimezone: isValidStudyTimezone,
+    sanitizeDisplayName: sanitizeDisplayName,
+    resolveSignedInDisplayName: resolveSignedInDisplayName,
+    hasUnassessable: hasUnassessable,
+    validateComment: validateComment,
     isValidRequestKey: isValidRequestKey,
     sanitizeTask: sanitizeTask,
     sanitizeProgress: sanitizeProgress,
