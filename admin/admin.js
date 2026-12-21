@@ -287,10 +287,11 @@
     }
 
     // Structural preflight for the cached bytes. This is a low-risk client
-    // sanity check (signature/IHDR/SOF/RIFF framing, dimensions, obvious
+    // sanity check (signature/IHDR/SOF/RIFF framing, dimensions, bounded
     // trailing bytes and a PNG decoded-size estimate); the server remains
-    // authoritative for CRC, inflation and every bound. It never claims to fix
-    // backend structural strictness or the Edge base64 regex defect.
+    // authoritative for CRC, inflation and every bound. FS-39 mirrored limits:
+    // 64 MiB estimated decoded PNG per image, 64 KiB benign trailing data after
+    // PNG IEND / JPEG EOI. It makes no claim to replace server validation.
     const PNG_CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
     const PNG_BIT_DEPTHS = {
       0: [1, 2, 4, 8, 16],
@@ -300,7 +301,8 @@
       6: [8, 16],
     };
     const MAX_IMAGE_DIMENSION = 16384;
-    const MAX_PNG_DECODED_BYTES = 32 * 1024 * 1024;
+    const MAX_PNG_DECODED_BYTES = 64 * 1024 * 1024;
+    const MAX_TRAILING_BYTES = 64 * 1024;
 
     function pngExpectedScanlineBytes(width, height, bitDepth, colorType, interlace) {
       const channels = PNG_CHANNELS[colorType];
@@ -354,6 +356,7 @@
         bitDepth: null,
         colorType: null,
         estimatedDecodedBytes: null,
+        trailingBytes: 0,
         error: null,
       };
     }
@@ -431,12 +434,15 @@
           }
           seenIend = true;
           pos += 12 + length;
-          if (pos !== bytes.length) {
+          if (bytes.length - pos > MAX_TRAILING_BYTES) {
             result.error =
-              "This PNG has trailing bytes after IEND; re-export the image " +
-              "(some editors append metadata after the image data).";
+              "This PNG has more than 64 KiB of data after IEND; re-export the " +
+              "image so the file ends at the image data.";
             return result;
           }
+          // Benign trailing data is ignored for structure; the uploaded bytes
+          // (including this tail) are retained by the server.
+          result.trailingBytes = bytes.length - pos;
           break;
         }
         pos += 12 + length;
@@ -467,12 +473,56 @@
           height +
           " PNG would decode to about " +
           formatBytes(estimated) +
-          ", above the server's 32 MiB per-image decoded limit. " +
+          ", above the server's 64 MiB per-image decoded limit. " +
           "Re-export at a smaller resolution or bit depth.";
         return result;
       }
       result.ok = true;
       return result;
+    }
+
+    // Return the index just past the first true EOI in entropy data, or -1.
+    // Mirrors the server scan: 0xFF00 stuffing, restart markers, fill 0xFF and
+    // length-prefixed marker segments (progressive scans).
+    function scanJpegEntropy(bytes, start) {
+      let index = start;
+      while (index < bytes.length) {
+        if (bytes[index] !== 0xff) {
+          index += 1;
+          continue;
+        }
+        let markerIndex = index + 1;
+        while (markerIndex < bytes.length && bytes[markerIndex] === 0xff) {
+          markerIndex += 1;
+        }
+        if (markerIndex >= bytes.length) {
+          return -1;
+        }
+        const code = bytes[markerIndex];
+        if (code === 0x00) {
+          index = markerIndex + 1;
+          continue;
+        }
+        if (code === 0xd9) {
+          return markerIndex + 1;
+        }
+        if (code === 0x01 || (code >= 0xd0 && code <= 0xd7)) {
+          index = markerIndex + 1;
+          continue;
+        }
+        if (code === 0xd8) {
+          return -1;
+        }
+        if (markerIndex + 2 >= bytes.length) {
+          return -1;
+        }
+        const seglen = readUint16BE(bytes, markerIndex + 1);
+        if (seglen < 2 || markerIndex + 1 + seglen > bytes.length) {
+          return -1;
+        }
+        index = markerIndex + 1 + seglen;
+      }
+      return -1;
     }
 
     function preflightJpeg(bytes, result) {
@@ -497,8 +547,6 @@
       };
       let pos = 2;
       let seenSof = false;
-      let seenSos = false;
-      let eoiPos = -1;
       let width = null;
       let height = null;
       while (pos < bytes.length) {
@@ -506,17 +554,19 @@
           result.error = "This JPEG has an invalid marker; re-export the image.";
           return result;
         }
-        while (pos < bytes.length && bytes[pos] === 0xff) {
-          pos += 1;
+        let markerIndex = pos + 1;
+        while (markerIndex < bytes.length && bytes[markerIndex] === 0xff) {
+          markerIndex += 1;
         }
-        if (pos >= bytes.length) {
+        if (markerIndex >= bytes.length) {
           break;
         }
-        const marker = bytes[pos];
-        pos += 1;
+        const marker = bytes[markerIndex];
+        pos = markerIndex + 1;
         if (marker === 0xd9) {
-          eoiPos = pos - 2;
-          break;
+          result.error =
+            "This JPEG ends before any image scan data; re-export the image.";
+          return result;
         }
         if (marker === 0xd8) {
           result.error = "This JPEG has a duplicate SOI marker; re-export the image.";
@@ -563,38 +613,28 @@
             result.error = "This JPEG has an invalid SOS segment; re-export the image.";
             return result;
           }
-          seenSos = true;
-          const scanStart = pos + seglen;
-          let scan = scanStart;
-          while (scan + 1 < bytes.length) {
-            if (bytes[scan] === 0xff && bytes[scan + 1] === 0xd9) {
-              eoiPos = scan;
-              break;
-            }
-            scan += 1;
+          const eoiEnd = scanJpegEntropy(bytes, pos + seglen);
+          if (eoiEnd < 0) {
+            result.error =
+              "This JPEG is missing a readable final EOI marker; re-export the image.";
+            return result;
           }
-          break;
+          if (bytes.length - eoiEnd > MAX_TRAILING_BYTES) {
+            result.error =
+              "This JPEG has more than 64 KiB of data after the EOI marker; " +
+              "re-export the image so the file ends at the image data.";
+            return result;
+          }
+          result.trailingBytes = bytes.length - eoiEnd;
+          result.width = width;
+          result.height = height;
+          result.ok = true;
+          return result;
         }
         pos += seglen;
       }
-      if (!seenSof || !seenSos) {
-        result.error =
-          "This JPEG structure is incomplete (missing SOF/SOS markers); re-export the image.";
-        return result;
-      }
-      if (eoiPos < 0) {
-        result.error = "This JPEG is missing the final EOI marker; re-export the image.";
-        return result;
-      }
-      if (eoiPos + 2 !== bytes.length) {
-        result.error =
-          "This JPEG has trailing bytes after the final EOI marker; re-export the image " +
-          "(some editors append metadata after the image data).";
-        return result;
-      }
-      result.width = width;
-      result.height = height;
-      result.ok = true;
+      result.error =
+        "This JPEG structure is incomplete (missing SOF/SOS markers); re-export the image.";
       return result;
     }
 
@@ -737,6 +777,11 @@
         structure.estimatedDecodedBytes !== undefined
       ) {
         parts.push("est. decoded " + formatBytes(structure.estimatedDecodedBytes));
+      }
+      if (structure.trailingBytes) {
+        parts.push(
+          "trailing " + formatBytes(structure.trailingBytes) + " ignored (≤64 KiB allowed)"
+        );
       }
       return parts.join(" · ");
     }
@@ -2678,7 +2723,7 @@
         }
       }
 
-      function setStatus(node, message, kind) {
+      function setStatus(node, message, kind, options) {
         if (!node) {
           return;
         }
@@ -2692,7 +2737,11 @@
               : kind === "info"
                 ? " status-info"
                 : "");
-        if (message) {
+        // FS38-15: background refresh/readiness updates can still update their
+        // visible status text but must not replace a pending import result in
+        // the single shared #liveRegion. Callers opt out only for those
+        // post-import refreshes.
+        if (message && !(options && options.announce === false)) {
           setLiveAnnouncement(message);
         }
       }
@@ -3569,12 +3618,15 @@
 
       function loadInventory(prefetched, options) {
         const epoch = state.sessionEpoch;
+        const announce = !(options && options.announce === false);
         if (!(options && options.skipBatchInvalidation === true)) {
           invalidateBatchAfterLibraryChange(
             "Inventory refreshed — preview invalidated; run Preview again before generating."
           );
         }
-        setStatus(els.inventoryStatus, "Loading inventory…", "info");
+        setStatus(els.inventoryStatus, "Loading inventory…", "info", {
+          announce: announce,
+        });
         const promise = prefetched
           ? Promise.resolve({ ok: true, status: 200, payload: prefetched, network: false })
           : adminFetch("/api/admin/library/inventory");
@@ -3586,7 +3638,8 @@
             setStatus(
               els.inventoryStatus,
               failureMessage(result),
-              "error"
+              "error",
+              { announce: announce }
             );
             return;
           }
@@ -3598,7 +3651,8 @@
               "Inventory loaded from synthetic backend (not approved eligibility or enrollment rules).",
               "Inventory loaded from admin API (not approved eligibility or enrollment rules)."
             ),
-            "ok"
+            "ok",
+            { announce: announce }
           );
         });
       }
@@ -4297,8 +4351,11 @@
         nodes.input.value = "";
         nodes.dropzone.classList.toggle("has-file", false);
         nodes.dropzone.classList.toggle("dropzone-error", true);
-        setStatus(nodes.status, message, "error");
+        // FS38-15: update the readiness text first (it mirrors into the shared
+        // live region), then announce the specific file/validation error last
+        // so the error is the final shared live-region announcement.
         updateImportButtonState();
+        setStatus(nodes.status, message, "error");
       }
 
       function showImportPreview(which, file, entry) {
@@ -4674,12 +4731,15 @@
           state.lastImportPreflight = "";
           resetImportFilesAndFields();
           renderImportResult(result.payload);
-          setStatus(els.importStatus, importSuccessStatus(result.payload), "ok");
           invalidateBatchAfterLibraryChange(
             "Library changed by import — preview invalidated; run Preview again before generating."
           );
-          loadInventory(undefined, { skipBatchInvalidation: true });
-          loadEncounters({ skipBatchInvalidation: true });
+          // FS38-15: announce the import result last and keep the background
+          // inventory/encounter refreshes from overwriting it (their visible
+          // status text still updates).
+          setStatus(els.importStatus, importSuccessStatus(result.payload), "ok");
+          loadInventory(undefined, { skipBatchInvalidation: true, announce: false });
+          loadEncounters({ skipBatchInvalidation: true, announce: false });
           return;
         }
         setImportBusy(false);
@@ -5184,12 +5244,15 @@
 
       function loadEncounters(options) {
         const epoch = state.sessionEpoch;
+        const announce = !(options && options.announce === false);
         if (!(options && options.skipBatchInvalidation === true)) {
           invalidateBatchAfterLibraryChange(
             "Encounters refreshed — preview invalidated; run Preview again before generating."
           );
         }
-        setStatus(els.encountersStatus, "Loading library encounters…", "info");
+        setStatus(els.encountersStatus, "Loading library encounters…", "info", {
+          announce: announce,
+        });
         return adminFetch("/api/admin/library/encounters").then(function (result) {
           if (resultIsStale(result, epoch) || result.status === 401) {
             return null;
@@ -5199,7 +5262,9 @@
             !isPlainObject(result.payload) ||
             !Array.isArray(result.payload.encounters)
           ) {
-            setStatus(els.encountersStatus, failureMessage(result), "error");
+            setStatus(els.encountersStatus, failureMessage(result), "error", {
+              announce: announce,
+            });
             return result;
           }
           state.encounters.items = result.payload.encounters;
@@ -5209,7 +5274,8 @@
           setStatus(
             els.encountersStatus,
             "Loaded " + state.encounters.items.length + " library encounter(s).",
-            "ok"
+            "ok",
+            { announce: announce }
           );
           return result;
         });
