@@ -104,6 +104,811 @@
       return /[\x00-\x1f\x7f]/.test(value);
     }
 
+    const PG_INT4_MAX = 2147483647;
+    const MAX_COMMENTS_CHARS = 2000;
+
+    function asUint8(value) {
+      if (value instanceof Uint8Array) {
+        return value;
+      }
+      if (typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer) {
+        return new Uint8Array(value);
+      }
+      if (Array.isArray(value)) {
+        return Uint8Array.from(value);
+      }
+      return null;
+    }
+
+    function startsWithBytes(bytes, signature) {
+      if (!bytes || bytes.length < signature.length) {
+        return false;
+      }
+      for (let i = 0; i < signature.length; i += 1) {
+        if (bytes[i] !== signature[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function readUint32BE(bytes, offset) {
+      return (
+        ((bytes[offset] << 24) |
+          (bytes[offset + 1] << 16) |
+          (bytes[offset + 2] << 8) |
+          bytes[offset + 3]) >>>
+        0
+      );
+    }
+
+    function readUint16BE(bytes, offset) {
+      return ((bytes[offset] << 8) | bytes[offset + 1]) >>> 0;
+    }
+
+    function readUint32LE(bytes, offset) {
+      return (
+        (bytes[offset] |
+          (bytes[offset + 1] << 8) |
+          (bytes[offset + 2] << 16) |
+          (bytes[offset + 3] << 24)) >>>
+        0
+      );
+    }
+
+    function readUint16LE(bytes, offset) {
+      return (bytes[offset] | (bytes[offset + 1] << 8)) >>> 0;
+    }
+
+    function fourCc(bytes, offset) {
+      return String.fromCharCode(
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3]
+      );
+    }
+
+    const HEIF_BRANDS = [
+      "heic",
+      "heix",
+      "hevc",
+      "hevx",
+      "heim",
+      "heis",
+      "hevm",
+      "hevs",
+      "mif1",
+      "msf1",
+      "heif",
+    ];
+    const AVIF_BRANDS = ["avif"];
+
+    // ISO base media file format: size(4) + "ftyp" + major_brand(4) +
+    // minor_version(4) + compatible_brands(4*n). Read both the major brand and
+    // every compatible brand so HEIC/HEIF/AVIF content is named even when it is
+    // declared only as a compatible brand.
+    function readIsoBrands(bytes) {
+      if (!bytes || bytes.length < 12) {
+        return null;
+      }
+      if (fourCc(bytes, 4) !== "ftyp") {
+        return null;
+      }
+      const major = fourCc(bytes, 8).toLowerCase();
+      const brands = [major];
+      const boxSize = readUint32BE(bytes, 0);
+      const limit = Math.min(
+        boxSize >= 16 ? boxSize : bytes.length,
+        bytes.length
+      );
+      for (let offset = 16; offset + 4 <= limit; offset += 4) {
+        brands.push(fourCc(bytes, offset).toLowerCase());
+      }
+      return { major: major, brands: brands };
+    }
+
+    function classifyIsoBrand(bytes) {
+      const info = readIsoBrands(bytes);
+      if (!info) {
+        return null;
+      }
+      let isAvif = false;
+      let isHeif = false;
+      for (const brand of info.brands) {
+        if (AVIF_BRANDS.indexOf(brand) !== -1) {
+          isAvif = true;
+        }
+        if (HEIF_BRANDS.indexOf(brand) !== -1) {
+          isHeif = true;
+        }
+      }
+      if (isAvif) {
+        return "avif";
+      }
+      if (isHeif) {
+        return "heic";
+      }
+      return null;
+    }
+
+    // Content sniffing for the single-pair import. The server remains
+    // authoritative; this preflight gives a specific reason before submitting
+    // content the server would reject as invalid_library_import.
+    function detectImageType(value) {
+      const bytes = asUint8(value);
+      if (!bytes || bytes.length === 0) {
+        return {
+          ok: false,
+          kind: "empty",
+          mime: null,
+          error: "That file is empty. Choose a PNG, JPEG or WebP image.",
+        };
+      }
+      if (startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+        return { ok: true, kind: "png", mime: "image/png", error: null };
+      }
+      if (startsWithBytes(bytes, [0xff, 0xd8, 0xff])) {
+        return { ok: true, kind: "jpeg", mime: "image/jpeg", error: null };
+      }
+      if (
+        bytes.length >= 12 &&
+        startsWithBytes(bytes, [0x52, 0x49, 0x46, 0x46]) &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+      ) {
+        return { ok: true, kind: "webp", mime: "image/webp", error: null };
+      }
+      const isoKind = classifyIsoBrand(bytes);
+      if (isoKind === "avif") {
+        return {
+          ok: false,
+          kind: "avif",
+          mime: null,
+          error: "AVIF isn't supported; export the image as JPEG or PNG.",
+        };
+      }
+      if (isoKind === "heic") {
+        return {
+          ok: false,
+          kind: "heic",
+          mime: null,
+          error: "HEIC/HEIF isn't supported; export the image as JPEG or PNG.",
+        };
+      }
+      return {
+        ok: false,
+        kind: "unknown",
+        mime: null,
+        error: "That file isn't a PNG, JPEG or WebP image.",
+      };
+    }
+
+    // Structural preflight for the cached bytes. This is a low-risk client
+    // sanity check (signature/IHDR/SOF/RIFF framing, dimensions, obvious
+    // trailing bytes and a PNG decoded-size estimate); the server remains
+    // authoritative for CRC, inflation and every bound. It never claims to fix
+    // backend structural strictness or the Edge base64 regex defect.
+    const PNG_CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+    const PNG_BIT_DEPTHS = {
+      0: [1, 2, 4, 8, 16],
+      2: [8, 16],
+      3: [1, 2, 4, 8],
+      4: [8, 16],
+      6: [8, 16],
+    };
+    const MAX_IMAGE_DIMENSION = 16384;
+    const MAX_PNG_DECODED_BYTES = 32 * 1024 * 1024;
+
+    function pngExpectedScanlineBytes(width, height, bitDepth, colorType, interlace) {
+      const channels = PNG_CHANNELS[colorType];
+      if (!channels) {
+        return null;
+      }
+      const bitsPerPixel = channels * bitDepth;
+      const passes = [];
+      if (interlace === 0) {
+        passes.push([width, height]);
+      } else if (interlace === 1) {
+        const layout = [
+          [0, 0, 8, 8],
+          [4, 0, 8, 8],
+          [0, 4, 4, 8],
+          [2, 0, 4, 4],
+          [0, 2, 2, 4],
+          [1, 0, 2, 2],
+          [0, 1, 1, 2],
+        ];
+        for (const pass of layout) {
+          const pw =
+            width > pass[0]
+              ? Math.floor((width - pass[0] + pass[2] - 1) / pass[2])
+              : 0;
+          const ph =
+            height > pass[1]
+              ? Math.floor((height - pass[1] + pass[3] - 1) / pass[3])
+              : 0;
+          if (pw > 0 && ph > 0) {
+            passes.push([pw, ph]);
+          }
+        }
+      } else {
+        return null;
+      }
+      let expected = 0;
+      for (const pass of passes) {
+        const rowBytes = Math.floor((pass[0] * bitsPerPixel + 7) / 8);
+        expected += pass[1] * (1 + rowBytes);
+      }
+      return expected;
+    }
+
+    function structureResult(format) {
+      return {
+        ok: false,
+        format: format,
+        width: null,
+        height: null,
+        bitDepth: null,
+        colorType: null,
+        estimatedDecodedBytes: null,
+        error: null,
+      };
+    }
+
+    function preflightPng(bytes, result) {
+      const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      if (!startsWithBytes(bytes, signature)) {
+        result.error = "This file is not a valid PNG (bad signature); re-export the image.";
+        return result;
+      }
+      let pos = 8;
+      let seenIhdr = false;
+      let seenIdat = false;
+      let seenIend = false;
+      let width = null;
+      let height = null;
+      let bitDepth = null;
+      let colorType = null;
+      let interlace = 0;
+      let chunkIndex = 0;
+      while (pos + 12 <= bytes.length) {
+        const length = readUint32BE(bytes, pos);
+        const type = fourCc(bytes, pos + 4);
+        if (length > MAX_PROJECTION_BYTES || pos + 12 + length > bytes.length) {
+          result.error = "This PNG has an invalid chunk length; re-export the image.";
+          return result;
+        }
+        if (chunkIndex === 0 && type !== "IHDR") {
+          result.error = "This PNG does not start with an IHDR chunk; re-export the image.";
+          return result;
+        }
+        if (type === "IHDR") {
+          if (seenIhdr || length !== 13) {
+            result.error = "This PNG has an invalid IHDR chunk; re-export the image.";
+            return result;
+          }
+          width = readUint32BE(bytes, pos + 8);
+          height = readUint32BE(bytes, pos + 12);
+          bitDepth = bytes[pos + 16];
+          colorType = bytes[pos + 17];
+          const compression = bytes[pos + 18];
+          const filter = bytes[pos + 19];
+          interlace = bytes[pos + 20];
+          if (
+            width < 1 ||
+            height < 1 ||
+            width > MAX_IMAGE_DIMENSION ||
+            height > MAX_IMAGE_DIMENSION
+          ) {
+            result.error =
+              "This PNG has unsupported image dimensions; re-export the image.";
+            return result;
+          }
+          if (
+            !PNG_BIT_DEPTHS[colorType] ||
+            PNG_BIT_DEPTHS[colorType].indexOf(bitDepth) === -1 ||
+            compression !== 0 ||
+            filter !== 0 ||
+            (interlace !== 0 && interlace !== 1)
+          ) {
+            result.error = "This PNG has unsupported IHDR fields; re-export the image.";
+            return result;
+          }
+          seenIhdr = true;
+        } else if (type === "IDAT") {
+          if (!seenIhdr || length === 0) {
+            result.error = "This PNG has an invalid IDAT chunk; re-export the image.";
+            return result;
+          }
+          seenIdat = true;
+        } else if (type === "IEND") {
+          if (length !== 0 || !seenIhdr || !seenIdat) {
+            result.error = "This PNG has an invalid IEND chunk; re-export the image.";
+            return result;
+          }
+          seenIend = true;
+          pos += 12 + length;
+          if (pos !== bytes.length) {
+            result.error =
+              "This PNG has trailing bytes after IEND; re-export the image " +
+              "(some editors append metadata after the image data).";
+            return result;
+          }
+          break;
+        }
+        pos += 12 + length;
+        chunkIndex += 1;
+      }
+      if (!(seenIhdr && seenIdat && seenIend)) {
+        result.error =
+          "This PNG structure is incomplete (missing IHDR, IDAT or IEND); re-export the image.";
+        return result;
+      }
+      result.width = width;
+      result.height = height;
+      result.bitDepth = bitDepth;
+      result.colorType = colorType;
+      const estimated = pngExpectedScanlineBytes(
+        width,
+        height,
+        bitDepth,
+        colorType,
+        interlace
+      );
+      result.estimatedDecodedBytes = estimated;
+      if (estimated !== null && estimated > MAX_PNG_DECODED_BYTES) {
+        result.error =
+          "This " +
+          width +
+          "×" +
+          height +
+          " PNG would decode to about " +
+          formatBytes(estimated) +
+          ", above the server's 32 MiB per-image decoded limit. " +
+          "Re-export at a smaller resolution or bit depth.";
+        return result;
+      }
+      result.ok = true;
+      return result;
+    }
+
+    function preflightJpeg(bytes, result) {
+      if (!startsWithBytes(bytes, [0xff, 0xd8, 0xff])) {
+        result.error = "This file is not a valid JPEG (bad signature); re-export the image.";
+        return result;
+      }
+      const sofMarkers = {
+        0xc0: true,
+        0xc1: true,
+        0xc2: true,
+        0xc3: true,
+        0xc5: true,
+        0xc6: true,
+        0xc7: true,
+        0xc9: true,
+        0xca: true,
+        0xcb: true,
+        0xcd: true,
+        0xce: true,
+        0xcf: true,
+      };
+      let pos = 2;
+      let seenSof = false;
+      let seenSos = false;
+      let eoiPos = -1;
+      let width = null;
+      let height = null;
+      while (pos < bytes.length) {
+        if (bytes[pos] !== 0xff) {
+          result.error = "This JPEG has an invalid marker; re-export the image.";
+          return result;
+        }
+        while (pos < bytes.length && bytes[pos] === 0xff) {
+          pos += 1;
+        }
+        if (pos >= bytes.length) {
+          break;
+        }
+        const marker = bytes[pos];
+        pos += 1;
+        if (marker === 0xd9) {
+          eoiPos = pos - 2;
+          break;
+        }
+        if (marker === 0xd8) {
+          result.error = "This JPEG has a duplicate SOI marker; re-export the image.";
+          return result;
+        }
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          continue;
+        }
+        if (pos + 2 > bytes.length) {
+          result.error = "This JPEG is truncated; re-export the image.";
+          return result;
+        }
+        const seglen = readUint16BE(bytes, pos);
+        if (seglen < 2 || pos + seglen > bytes.length) {
+          result.error = "This JPEG has an invalid segment length; re-export the image.";
+          return result;
+        }
+        if (sofMarkers[marker]) {
+          if (seenSof || seglen < 11) {
+            result.error = "This JPEG has an invalid SOF segment; re-export the image.";
+            return result;
+          }
+          const components = bytes[pos + 7];
+          if (components < 1 || seglen !== 8 + 3 * components) {
+            result.error =
+              "This JPEG has an invalid SOF component count; re-export the image.";
+            return result;
+          }
+          height = readUint16BE(bytes, pos + 3);
+          width = readUint16BE(bytes, pos + 5);
+          if (
+            width < 1 ||
+            height < 1 ||
+            width > MAX_IMAGE_DIMENSION ||
+            height > MAX_IMAGE_DIMENSION
+          ) {
+            result.error =
+              "This JPEG has unsupported image dimensions; re-export the image.";
+            return result;
+          }
+          seenSof = true;
+        } else if (marker === 0xda) {
+          if (!seenSof || seglen < 8) {
+            result.error = "This JPEG has an invalid SOS segment; re-export the image.";
+            return result;
+          }
+          seenSos = true;
+          const scanStart = pos + seglen;
+          let scan = scanStart;
+          while (scan + 1 < bytes.length) {
+            if (bytes[scan] === 0xff && bytes[scan + 1] === 0xd9) {
+              eoiPos = scan;
+              break;
+            }
+            scan += 1;
+          }
+          break;
+        }
+        pos += seglen;
+      }
+      if (!seenSof || !seenSos) {
+        result.error =
+          "This JPEG structure is incomplete (missing SOF/SOS markers); re-export the image.";
+        return result;
+      }
+      if (eoiPos < 0) {
+        result.error = "This JPEG is missing the final EOI marker; re-export the image.";
+        return result;
+      }
+      if (eoiPos + 2 !== bytes.length) {
+        result.error =
+          "This JPEG has trailing bytes after the final EOI marker; re-export the image " +
+          "(some editors append metadata after the image data).";
+        return result;
+      }
+      result.width = width;
+      result.height = height;
+      result.ok = true;
+      return result;
+    }
+
+    function preflightWebp(bytes, result) {
+      if (
+        bytes.length < 20 ||
+        fourCc(bytes, 0) !== "RIFF" ||
+        fourCc(bytes, 8) !== "WEBP"
+      ) {
+        result.error = "This file is not a valid WebP image; re-export the image.";
+        return result;
+      }
+      const declaredSize = readUint32LE(bytes, 4);
+      if (declaredSize !== bytes.length - 8) {
+        result.error =
+          "This WebP RIFF size does not match the file length; the file may be " +
+          "truncated or corrupted. Re-export the image.";
+        return result;
+      }
+      let pos = 12;
+      let firstChunk = true;
+      let chunkCount = 0;
+      let width = null;
+      let height = null;
+      while (pos < bytes.length) {
+        if (bytes.length - pos < 8) {
+          result.error = "This WebP chunk is truncated; re-export the image.";
+          return result;
+        }
+        const tag = fourCc(bytes, pos);
+        const size = readUint32LE(bytes, pos + 4);
+        if (size > MAX_PROJECTION_BYTES || pos + 8 + size > bytes.length) {
+          result.error = "This WebP has an invalid chunk size; re-export the image.";
+          return result;
+        }
+        const payload = pos + 8;
+        if (firstChunk) {
+          if (tag === "VP8X") {
+            if (size !== 10) {
+              result.error = "This WebP has an invalid VP8X chunk; re-export the image.";
+              return result;
+            }
+            width =
+              1 +
+              (bytes[payload + 4] |
+                (bytes[payload + 5] << 8) |
+                (bytes[payload + 6] << 16));
+            height =
+              1 +
+              (bytes[payload + 7] |
+                (bytes[payload + 8] << 8) |
+                (bytes[payload + 9] << 16));
+          } else if (tag === "VP8 ") {
+            if (
+              size < 10 ||
+              bytes[payload + 3] !== 0x9d ||
+              bytes[payload + 4] !== 0x01 ||
+              bytes[payload + 5] !== 0x2a
+            ) {
+              result.error = "This WebP has an invalid VP8 chunk; re-export the image.";
+              return result;
+            }
+            width = readUint16LE(bytes, payload + 6) & 0x3fff;
+            height = readUint16LE(bytes, payload + 8) & 0x3fff;
+          } else if (tag === "VP8L") {
+            if (size < 5 || bytes[payload] !== 0x2f) {
+              result.error = "This WebP has an invalid VP8L chunk; re-export the image.";
+              return result;
+            }
+            const bits = readUint32LE(bytes, payload + 1);
+            width = (bits & 0x3fff) + 1;
+            height = ((bits >>> 14) & 0x3fff) + 1;
+          } else {
+            result.error =
+              "This WebP starts with an unsupported chunk (" +
+              tag +
+              "); re-export the image.";
+            return result;
+          }
+          if (
+            width < 1 ||
+            height < 1 ||
+            width > MAX_IMAGE_DIMENSION ||
+            height > MAX_IMAGE_DIMENSION
+          ) {
+            result.error =
+              "This WebP has unsupported image dimensions; re-export the image.";
+            return result;
+          }
+          firstChunk = false;
+        }
+        const padded = size + (size & 1);
+        pos += 8 + padded;
+        chunkCount += 1;
+      }
+      if (pos !== bytes.length || firstChunk || chunkCount === 0) {
+        result.error = "This WebP structure is incomplete; re-export the image.";
+        return result;
+      }
+      result.width = width;
+      result.height = height;
+      result.ok = true;
+      return result;
+    }
+
+    function preflightImageStructure(value, kind) {
+      const bytes = asUint8(value);
+      const format =
+        kind === "png" ? "PNG" : kind === "jpeg" ? "JPEG" : kind === "webp" ? "WebP" : null;
+      const result = structureResult(format);
+      if (!bytes || bytes.length === 0) {
+        result.error = "That file is empty. Choose a PNG, JPEG or WebP image.";
+        return result;
+      }
+      if (kind === "png") {
+        return preflightPng(bytes, result);
+      }
+      if (kind === "jpeg") {
+        return preflightJpeg(bytes, result);
+      }
+      if (kind === "webp") {
+        return preflightWebp(bytes, result);
+      }
+      result.error = "That file isn't a PNG, JPEG or WebP image.";
+      return result;
+    }
+
+    function describeImageStructure(entry) {
+      if (!entry) {
+        return "";
+      }
+      const parts = [entry.kind ? String(entry.kind).toUpperCase() : "IMAGE"];
+      const structure = entry.structure || {};
+      if (structure.width && structure.height) {
+        parts.push(structure.width + "×" + structure.height);
+      }
+      parts.push("file " + formatBytes(entry.bytes ? entry.bytes.length : 0));
+      if (
+        structure.estimatedDecodedBytes !== null &&
+        structure.estimatedDecodedBytes !== undefined
+      ) {
+        parts.push("est. decoded " + formatBytes(structure.estimatedDecodedBytes));
+      }
+      return parts.join(" · ");
+    }
+
+    function projectionContentError(ap, lateral) {
+      if (!ap || !lateral || !ap.base64 || !lateral.base64) {
+        return "";
+      }
+      if (ap.base64 === lateral.base64) {
+        return "AP and lateral images are identical; check the assignment";
+      }
+      return "";
+    }
+
+    // Deterministic encounter code suffix. Disallowed characters become "_",
+    // leading non-alphanumerics and trailing separators are trimmed, and the
+    // remaining text must start with a letter or digit.
+    function slugTimepoint(value) {
+      const text = String(value === null || value === undefined ? "" : value);
+      let slug = text.replace(/[^A-Za-z0-9._:-]/g, "_");
+      slug = slug.replace(/_+/g, "_");
+      slug = slug.replace(/^[^A-Za-z0-9]+/, "");
+      slug = slug.replace(/[^A-Za-z0-9]+$/, "");
+      return slug;
+    }
+
+    function deriveEncounterCode(patientCode, timepoint) {
+      const patient = typeof patientCode === "string" ? patientCode : "";
+      if (!isValidCode(patient)) {
+        return {
+          ok: false,
+          value: null,
+          error:
+            "Patient ID must start with a letter or digit and use only letters, digits, dot, colon, underscore or dash (maximum 128 characters).",
+        };
+      }
+      const slug = slugTimepoint(timepoint);
+      if (!slug) {
+        return {
+          ok: false,
+          value: null,
+          error:
+            "Timepoint must contain at least one letter or digit so an encounter code can be formed.",
+        };
+      }
+      const code = patient + "__" + slug;
+      if (code.length > 128) {
+        return {
+          ok: false,
+          value: null,
+          error:
+            "Patient ID and Timepoint together exceed the 128-character encounter code limit.",
+        };
+      }
+      if (!isValidCode(code)) {
+        return {
+          ok: false,
+          value: null,
+          error: "Timepoint cannot form a valid encounter code.",
+        };
+      }
+      return { ok: true, value: code, error: null };
+    }
+
+    function parsePostopDayText(text) {
+      const raw = String(text === null || text === undefined ? "" : text).trim();
+      if (raw === "") {
+        return { ok: true, value: null, error: null };
+      }
+      if (!/^\d+$/.test(raw)) {
+        return {
+          ok: false,
+          value: null,
+          error: "Postoperative day must be a whole number or blank.",
+        };
+      }
+      const value = Number(raw);
+      if (!Number.isSafeInteger(value) || value < 0 || value > PG_INT4_MAX) {
+        return {
+          ok: false,
+          value: null,
+          error: "Postoperative day must be an integer from 0 to 2147483647.",
+        };
+      }
+      return { ok: true, value: value, error: null };
+    }
+
+    function buildCommentsMetadata(comments) {
+      const trimmed = String(
+        comments === null || comments === undefined ? "" : comments
+      ).trim();
+      return trimmed ? { comments: trimmed } : {};
+    }
+
+    function validateImportPairFields(input) {
+      const data = isPlainObject(input) ? input : {};
+      const errors = {};
+      const patient =
+        typeof data.patient === "string" ? data.patient : "";
+      const timepoint =
+        typeof data.timepoint === "string" ? data.timepoint : "";
+      if (!patient) {
+        errors.patient = "Patient ID is required.";
+      } else if (!isValidCode(patient)) {
+        errors.patient =
+          "Patient ID must start with a letter or digit and use only letters, digits, dot, colon, underscore or dash (maximum 128 characters).";
+      }
+      if (!timepoint) {
+        errors.timepoint = "Timepoint is required.";
+      } else if (timepoint.length > 128) {
+        errors.timepoint = "Timepoint must be at most 128 characters.";
+      } else if (hasControlChars(timepoint)) {
+        errors.timepoint = "Timepoint must not contain control characters.";
+      } else if (!errors.patient) {
+        const derived = deriveEncounterCode(patient, timepoint);
+        if (!derived.ok) {
+          errors.timepoint = derived.error;
+        }
+      }
+
+      const postop = parsePostopDayText(data.postoperativeDayText);
+      if (!postop.ok) {
+        errors.postoperativeDay = postop.error;
+      }
+
+      const fracture = String(
+        data.fracture === null || data.fracture === undefined
+          ? ""
+          : data.fracture
+      ).trim();
+      if (fracture.length > 128) {
+        errors.fracture = "Fracture location must be at most 128 characters.";
+      } else if (hasControlChars(fracture)) {
+        errors.fracture = "Fracture location must not contain control characters.";
+      }
+
+      const fixation = String(
+        data.fixation === null || data.fixation === undefined
+          ? ""
+          : data.fixation
+      ).trim();
+      if (fixation.length > 128) {
+        errors.fixation = "Fixation method must be at most 128 characters.";
+      } else if (hasControlChars(fixation)) {
+        errors.fixation = "Fixation method must not contain control characters.";
+      }
+
+      const comments = String(
+        data.comments === null || data.comments === undefined
+          ? ""
+          : data.comments
+      ).trim();
+      if (comments.length > MAX_COMMENTS_CHARS) {
+        errors.comments = "Comments must be at most 2000 characters.";
+      } else if (hasControlChars(comments)) {
+        errors.comments = "Comments must not contain control characters.";
+      }
+
+      return {
+        ok: Object.keys(errors).length === 0,
+        errors: errors,
+        normalized: {
+          patient: patient,
+          timepoint: timepoint,
+          postopDay: postop.value,
+          fractureLocation: fracture || null,
+          fixationMethod: fixation || null,
+          comments: comments,
+        },
+      };
+    }
+
     function utf8ByteLength(value) {
       const str = String(value);
       if (typeof TextEncoder !== "undefined") {
@@ -1423,7 +2228,7 @@
         isPlainObject(payload) && typeof payload.error === "string"
           ? payload.error
           : "";
-      const base = { duplicates: [], errors: [] };
+      const base = { duplicates: [], errors: [], code: error };
       if (status === 401 || error === "unauthorized") {
         return Object.assign(base, {
           kind: "unauthorized",
@@ -1614,8 +2419,10 @@
         settingsSaveInFlight: false,
         reviewers: [],
         progress: [],
-        pairRows: [],
-        pairSeq: 0,
+        importFiles: { AP: null, lateral: null },
+        importFileSeq: { AP: 0, lateral: 0 },
+        importTouched: {},
+        lastImportPreflight: "",
         fieldSeq: 0,
         pendingDuplicateManifest: null,
         importBusy: false,
@@ -1678,13 +2485,36 @@
         refreshProgressBtn: byId("refreshProgressBtn"),
         importHeading: byId("importHeading"),
         importDescription: byId("importDescription"),
-        importLabelInput: byId("importLabelInput"),
-        importAllowDuplicate: byId("importAllowDuplicate"),
-        patternFiles: byId("patternFiles"),
-        parsePatternBtn: byId("parsePatternBtn"),
-        patternStatus: byId("patternStatus"),
-        addPairRowBtn: byId("addPairRowBtn"),
-        pairRows: byId("pairRows"),
+        importPairForm: byId("importPairForm"),
+        importPatientInput: byId("importPatientInput"),
+        importTimepointInput: byId("importTimepointInput"),
+        importPostopInput: byId("importPostopInput"),
+        importFractureInput: byId("importFractureInput"),
+        importFixationInput: byId("importFixationInput"),
+        importCommentsInput: byId("importCommentsInput"),
+        importPatientError: byId("importPatientError"),
+        importTimepointError: byId("importTimepointError"),
+        importEncounterHint: byId("importEncounterHint"),
+        importPostopError: byId("importPostopError"),
+        importFractureError: byId("importFractureError"),
+        importFixationError: byId("importFixationError"),
+        importCommentsError: byId("importCommentsError"),
+        importSizeError: byId("importSizeError"),
+        importReadiness: byId("importReadiness"),
+        apDropzone: byId("apDropzone"),
+        lateralDropzone: byId("lateralDropzone"),
+        apFileInput: byId("apFileInput"),
+        lateralFileInput: byId("lateralFileInput"),
+        apPreview: byId("apPreview"),
+        lateralPreview: byId("lateralPreview"),
+        apFileName: byId("apFileName"),
+        lateralFileName: byId("lateralFileName"),
+        apTechDetail: byId("apTechDetail"),
+        lateralTechDetail: byId("lateralTechDetail"),
+        apRemoveBtn: byId("apRemoveBtn"),
+        lateralRemoveBtn: byId("lateralRemoveBtn"),
+        apDropStatus: byId("apDropStatus"),
+        lateralDropStatus: byId("lateralDropStatus"),
         importBtn: byId("importBtn"),
         importStatus: byId("importStatus"),
         importResultContent: byId("importResultContent"),
@@ -2494,21 +3324,18 @@
         setStatus(els.batchPreviewStatus, "", "");
         clearNode(els.importResultContent);
         setStatus(els.importStatus, "", "");
-        setStatus(els.patternStatus, "", "");
         clearNode(els.duplicateList);
         els.duplicateSummary.textContent = "";
         els.duplicatePanel.hidden = true;
         els.duplicateAck.checked = false;
         els.duplicateResubmitBtn.disabled = true;
-        els.importAllowDuplicate.checked = false;
-        els.importLabelInput.value = "";
-        els.patternFiles.value = "";
-        clearNode(els.pairRows);
-        state.pairRows = [];
         state.importSeq += 1;
         state.importBusy = false;
-        els.importBtn.disabled = false;
         state.pendingDuplicateManifest = null;
+        state.lastImportPreflight = "";
+        resetImportFilesAndFields();
+        setStatus(els.importStatus, "", "");
+        updateDuplicateResubmitState();
         state.previewSeq += 1;
         if (state.previewController) {
           try {
@@ -3171,433 +3998,587 @@
         });
       }
 
-      // -- Pair rows / import --------------------------------------------
-      function updatePairRowsEmpty() {
-        const existing = els.pairRows.querySelector(".empty-note");
-        if (state.pairRows.length === 0) {
-          if (!existing) {
-            els.pairRows.append(
-              h("div", {
-                className: "empty-note",
-                text: "No pair rows yet. Add a pair row or pair selected files by filename.",
-              })
-            );
-          }
-        } else if (existing) {
-          existing.remove();
-        }
+      // -- Single-pair import --------------------------------------------
+      function importFileLabel(which) {
+        return which === "AP" ? "AP image" : "Lateral image";
       }
 
-      function addPairRow(prefill) {
-        const data = prefill || {};
-        state.pairSeq += 1;
-        const rowNumber = state.pairSeq;
-        const rowObj = {
-          id: rowNumber,
-          apFile: data.apFile || null,
-          lateralFile: data.lateralFile || null,
+      function importFileNodes(which) {
+        if (which === "AP") {
+          return {
+            dropzone: els.apDropzone,
+            input: els.apFileInput,
+            preview: els.apPreview,
+            fileName: els.apFileName,
+            techDetail: els.apTechDetail,
+            removeBtn: els.apRemoveBtn,
+            status: els.apDropStatus,
+          };
+        }
+        return {
+          dropzone: els.lateralDropzone,
+          input: els.lateralFileInput,
+          preview: els.lateralPreview,
+          fileName: els.lateralFileName,
+          techDetail: els.lateralTechDetail,
+          removeBtn: els.lateralRemoveBtn,
+          status: els.lateralDropStatus,
         };
-        const apInput = h("input", {
-          type: "file",
-          accept: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp",
-        });
-        apInput.id = "ap-file-" + rowNumber;
-        const latInput = h("input", {
-          type: "file",
-          accept: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp",
-        });
-        latInput.id = "lat-file-" + rowNumber;
-        const apName = h("span", {
-          className: "file-name",
-          text: rowObj.apFile ? "Selected: " + rowObj.apFile.name : "No AP file selected",
-        });
-        const latName = h("span", {
-          className: "file-name",
-          text: rowObj.lateralFile
-            ? "Selected: " + rowObj.lateralFile.name
-            : "No lateral file selected",
-        });
-        apInput.addEventListener("change", function () {
-          rowObj.apFile = apInput.files && apInput.files[0] ? apInput.files[0] : null;
-          apName.textContent = rowObj.apFile
-            ? "Selected: " + rowObj.apFile.name
-            : "No AP file selected";
-        });
-        latInput.addEventListener("change", function () {
-          rowObj.lateralFile =
-            latInput.files && latInput.files[0] ? latInput.files[0] : null;
-          latName.textContent = rowObj.lateralFile
-            ? "Selected: " + rowObj.lateralFile.name
-            : "No lateral file selected";
-        });
-
-        rowObj.patientInput = h("input", {
-          type: "text",
-          maxlength: "128",
-          value: data.patient_code || "",
-          placeholder: "SYN-P001",
-        });
-        rowObj.encounterInput = h("input", {
-          type: "text",
-          maxlength: "128",
-          value: data.encounter_code || "",
-          placeholder: "SYN-E001",
-        });
-        rowObj.visitLabelInput = h("input", {
-          type: "text",
-          maxlength: "128",
-          value: data.visit_label || "",
-          placeholder: "6_weeks",
-        });
-        rowObj.visitIndexInput = h("input", {
-          type: "text",
-          inputmode: "numeric",
-          value: data.visit_index === undefined || data.visit_index === null ? "" : String(data.visit_index),
-          placeholder: "0",
-        });
-        rowObj.postopInput = h("input", {
-          type: "text",
-          inputmode: "numeric",
-          value:
-            data.postoperative_day === undefined || data.postoperative_day === null
-              ? ""
-              : String(data.postoperative_day),
-          placeholder: "42",
-        });
-        rowObj.healingSelect = makeSelect(
-          HEALING_WINDOWS,
-          data.healing_window || "unspecified"
-        );
-        rowObj.fractureInput = h("input", {
-          type: "text",
-          maxlength: "128",
-          value: data.fracture_location || "",
-          placeholder: "tibial_diaphysis",
-        });
-        rowObj.fixationInput = h("input", {
-          type: "text",
-          maxlength: "128",
-          value: data.fixation_method || "",
-          placeholder: "intramedullary_nail",
-        });
-        rowObj.apOrientationSelect = makeSelect(
-          ORIENTATION_OPTIONS,
-          data.ap_orientation || ""
-        );
-        rowObj.lateralOrientationSelect = makeSelect(
-          ORIENTATION_OPTIONS,
-          data.lateral_orientation || ""
-        );
-        rowObj.statusSelect = makeSelect(
-          STATUS_VALUES,
-          data.status || "available"
-        );
-        rowObj.metadataInput = h("textarea", {
-          rows: "2",
-          spellcheck: "false",
-          placeholder:
-            state.mode === "supabase"
-              ? '{"site": "S01"}'
-              : '{"synthetic": true}',
-        });
-
-        const removeBtn = h("button", {
-          type: "button",
-          className: "danger",
-          text: "Remove pair row",
-        });
-        const rootNode = h(
-          "div",
-          { className: "pair-row" },
-          h(
-            "div",
-            { className: "pair-row-head" },
-            h("strong", { text: "Pair row " + rowNumber }),
-            removeBtn
-          ),
-          h(
-            "div",
-            { className: "pair-row-grid" },
-            h(
-              "div",
-              { className: "field" },
-              h("label", { htmlFor: apInput.id, text: "AP image" }),
-              apInput,
-              apName
-            ),
-            h(
-              "div",
-              { className: "field" },
-              h("label", { htmlFor: latInput.id, text: "Lateral image" }),
-              latInput,
-              latName
-            ),
-            makeField("Patient code", rowObj.patientInput),
-            makeField("Encounter / visit code", rowObj.encounterInput),
-            makeField("Visit label (optional)", rowObj.visitLabelInput),
-            makeField("Visit index (optional)", rowObj.visitIndexInput),
-            makeField("Postoperative day (optional)", rowObj.postopInput),
-            makeField("Healing window", rowObj.healingSelect),
-            makeField("Fracture location (optional)", rowObj.fractureInput),
-            makeField("Fixation method (optional)", rowObj.fixationInput),
-            makeField("AP orientation", rowObj.apOrientationSelect),
-            makeField("Lateral orientation", rowObj.lateralOrientationSelect),
-            makeField("Status", rowObj.statusSelect)
-          ),
-          makeField("Metadata JSON (optional)", rowObj.metadataInput)
-        );
-        rowObj.rootNode = rootNode;
-        removeBtn.addEventListener("click", function () {
-          rootNode.remove();
-          state.pairRows = state.pairRows.filter(function (item) {
-            return item !== rowObj;
-          });
-          updatePairRowsEmpty();
-        });
-        state.pairRows.push(rowObj);
-        els.pairRows.append(rootNode);
-        updatePairRowsEmpty();
-        return rowObj;
       }
 
-      function resetPairRows() {
-        clearNode(els.pairRows);
-        state.pairRows = [];
-        updatePairRowsEmpty();
+      function setInputInvalid(input, invalid) {
+        if (!input) {
+          return;
+        }
+        if (invalid) {
+          if (typeof input.setAttribute === "function") {
+            input.setAttribute("aria-invalid", "true");
+          }
+        } else if (typeof input.removeAttribute === "function") {
+          input.removeAttribute("aria-invalid");
+        }
       }
 
-      function parsePatternSelection() {
-        const files = els.patternFiles.files
-          ? Array.from(els.patternFiles.files)
-          : [];
-        if (!files.length) {
-          setStatus(
-            els.patternStatus,
-            "Select one or more image files first.",
-            "error"
+      function setImportFieldError(node, input, message) {
+        if (node) {
+          node.textContent = message || "";
+          node.hidden = !message;
+        }
+        setInputInvalid(input, Boolean(message));
+      }
+
+      function clearImportFieldErrors() {
+        setImportFieldError(els.importPatientError, els.importPatientInput, "");
+        setImportFieldError(els.importTimepointError, els.importTimepointInput, "");
+        setImportFieldError(els.importPostopError, els.importPostopInput, "");
+        setImportFieldError(els.importFractureError, els.importFractureInput, "");
+        setImportFieldError(els.importFixationError, els.importFixationInput, "");
+        setImportFieldError(els.importCommentsError, els.importCommentsInput, "");
+        setImportFieldError(els.importSizeError, null, "");
+      }
+
+      function renderImportFieldErrors(validation, force) {
+        const touched = state.importTouched || {};
+        const errors = validation.errors || {};
+        const show = function (key) {
+          return force === true || touched[key] === true;
+        };
+        setImportFieldError(
+          els.importPatientError,
+          els.importPatientInput,
+          show("patient") ? errors.patient || "" : ""
+        );
+        setImportFieldError(
+          els.importTimepointError,
+          els.importTimepointInput,
+          show("timepoint") ? errors.timepoint || "" : ""
+        );
+        setImportFieldError(
+          els.importPostopError,
+          els.importPostopInput,
+          show("postoperativeDay") ? errors.postoperativeDay || "" : ""
+        );
+        setImportFieldError(
+          els.importFractureError,
+          els.importFractureInput,
+          show("fracture") ? errors.fracture || "" : ""
+        );
+        setImportFieldError(
+          els.importFixationError,
+          els.importFixationInput,
+          show("fixation") ? errors.fixation || "" : ""
+        );
+        setImportFieldError(
+          els.importCommentsError,
+          els.importCommentsInput,
+          show("comments") ? errors.comments || "" : ""
+        );
+      }
+
+      function collectImportInput() {
+        return {
+          patient: els.importPatientInput.value,
+          timepoint: els.importTimepointInput.value,
+          postoperativeDayText: els.importPostopInput.value,
+          fracture: els.importFractureInput.value,
+          fixation: els.importFixationInput.value,
+          comments: els.importCommentsInput.value,
+        };
+      }
+
+      function importCombinedSizeError() {
+        const ap = state.importFiles.AP;
+        const lateral = state.importFiles.lateral;
+        if (!ap || !lateral || !ap.bytes || !lateral.bytes) {
+          return "";
+        }
+        const total = ap.bytes.length + lateral.bytes.length;
+        if (total > MAX_DECODED_TOTAL_BYTES) {
+          // Defensive server/API parity only: a single 15 MiB + 15 MiB pair
+          // cannot reach this, so it is not a per-pair UI requirement.
+          return (
+            "The two images total " +
+            formatBytes(total) +
+            "; the combined server/API decoded cap is 32 MiB."
           );
+        }
+        return "";
+      }
+
+      function importPairContentError() {
+        return projectionContentError(
+          state.importFiles.AP,
+          state.importFiles.lateral
+        );
+      }
+
+      // Subtle derived-code hint under Timepoint. It is not a status/live
+      // region; the shared #liveRegion stays the single announcement channel.
+      function renderImportEncounterHint() {
+        const node = els.importEncounterHint;
+        if (!node) {
           return;
         }
-        const byName = new Map();
-        const preErrors = [];
-        for (const file of files) {
-          if (byName.has(file.name)) {
-            preErrors.push("Duplicate selected filename: " + file.name + ".");
-            continue;
+        const input = collectImportInput();
+        const patient =
+          typeof input.patient === "string" ? input.patient : "";
+        const timepoint =
+          typeof input.timepoint === "string" ? input.timepoint : "";
+        let label = "";
+        if (patient && timepoint) {
+          const derived = deriveEncounterCode(patient, timepoint);
+          if (derived.ok && derived.value) {
+            label = "Encounter: " + derived.value;
           }
-          byName.set(file.name, file);
         }
-        if (preErrors.length) {
-          setStatus(
-            els.patternStatus,
-            preErrors.join(" "),
-            "error"
-          );
-          return;
+        node.textContent = label;
+        node.hidden = !label;
+      }
+
+      function findExistingEncounter(encounterCode) {
+        const code =
+          typeof encounterCode === "string" ? encounterCode : "";
+        if (
+          !code ||
+          !state.encounters ||
+          !Array.isArray(state.encounters.items)
+        ) {
+          return null;
         }
-        const parsed = parsePairFilenames(files.map(function (f) {
-          return f.name;
-        }));
-        const allErrors = preErrors.concat(parsed.errors);
-        let added = 0;
-        for (const pair of parsed.pairs) {
-          const apFile = byName.get(pair.AP);
-          const latFile = byName.get(pair.lateral);
-          if (!apFile || !latFile) {
-            allErrors.push(
-              "Could not resolve selected files for " + pair.patient_code + " / " + pair.visit_code + "."
-            );
-            continue;
+        for (const item of state.encounters.items) {
+          if (
+            item &&
+            typeof item === "object" &&
+            item.encounter_code === code
+          ) {
+            return item;
           }
-          addPairRow({
-            patient_code: pair.patient_code,
-            encounter_code: pair.encounter_code,
-            visit_label: pair.visit_label,
-            apFile: apFile,
-            lateralFile: latFile,
-          });
-          added += 1;
         }
-        els.patternFiles.value = "";
-        if (allErrors.length) {
-          setStatus(
-            els.patternStatus,
-            (added ? "Added " + added + " pair row(s). " : "") +
-              "Skipped: " +
-              allErrors.join(" "),
-            added ? "info" : "error"
-          );
+        return null;
+      }
+
+      function submittedEncounterCode(manifest) {
+        if (
+          isPlainObject(manifest) &&
+          Array.isArray(manifest.pairs) &&
+          manifest.pairs.length === 1 &&
+          isPlainObject(manifest.pairs[0]) &&
+          typeof manifest.pairs[0].encounter_code === "string"
+        ) {
+          return manifest.pairs[0].encounter_code;
+        }
+        return "";
+      }
+
+      function existingEncounterMessage(encounterCode) {
+        return (
+          "This Patient ID + Timepoint already exists in the library as " +
+          "encounter " +
+          encounterCode +
+          ". Nothing was written. Choose a different Timepoint, or " +
+          "review/retire the existing encounter in Encounters; retiring it " +
+          "does not free the encounter code. Reusing the code or " +
+          "replacing/deleting the existing encounter requires a separate " +
+          "authorized backend workflow."
+        );
+      }
+
+      function updateImportButtonState() {
+        const validation = validateImportPairFields(collectImportInput());
+        renderImportEncounterHint();
+        const ap = state.importFiles.AP;
+        const lateral = state.importFiles.lateral;
+        const filesReady = Boolean(ap && lateral && ap.bytes && lateral.bytes);
+        const preflightError =
+          importPairContentError() || importCombinedSizeError();
+        setImportFieldError(els.importSizeError, null, preflightError);
+        const ready =
+          !state.importBusy && filesReady && validation.ok && !preflightError;
+        els.importBtn.disabled = !ready;
+        if (state.importBusy) {
+          setStatus(els.importReadiness, "Importing this pair…", "info");
+        } else if (ready) {
+          setStatus(els.importReadiness, "Ready to import this pair.", "ok");
         } else {
           setStatus(
-            els.patternStatus,
-            "Added " + added + " pair row(s). Review fields and import explicitly.",
-            "ok"
-          );
-        }
-      }
-
-      function readFileBase64(file) {
-        if (!file || typeof file.arrayBuffer !== "function") {
-          return Promise.reject(new Error("unsupported"));
-        }
-        return file.arrayBuffer().then(function (buffer) {
-          return bytesToBase64(new Uint8Array(buffer));
-        });
-      }
-
-      function snapshotImportInput(forceAllowDuplicate) {
-        const errors = [];
-        const label = els.importLabelInput.value.trim();
-        if (label.length > 200) {
-          errors.push("Batch label must be at most 200 characters.");
-        }
-        const allowDuplicate =
-          forceAllowDuplicate === true || els.importAllowDuplicate.checked === true;
-        if (state.pairRows.length === 0) {
-          errors.push("Add at least one pair row before importing.");
-          return { errors: errors, label: label, allowDuplicate: allowDuplicate, items: [] };
-        }
-        if (state.pairRows.length > MAX_PAIRS) {
-          errors.push(
-            modeAwareCopy(
-              "Pair count exceeds the synthetic bound of 2000 pairs.",
-              "Pair count exceeds the size bound of 2000 pairs."
-            )
-          );
-          return { errors: errors, label: label, allowDuplicate: allowDuplicate, items: [] };
-        }
-        let declaredTotal = 0;
-        const staged = [];
-        state.pairRows.forEach(function (rowObj) {
-          const prefix = "Pair row " + rowObj.id + ": ";
-          const apFile = rowObj.apFile;
-          const lateralFile = rowObj.lateralFile;
-          if (!apFile || !lateralFile) {
-            errors.push(prefix + "AP and lateral image files are required.");
-            return;
-          }
-          for (const item of [
-            ["AP", apFile],
-            ["lateral", lateralFile],
-          ]) {
-            const size = Number(item[1].size);
-            if (!Number.isFinite(size) || size < 1 || size > MAX_PROJECTION_BYTES) {
-              errors.push(
-                prefix + item[0] + " image must be 1..15 MiB."
-              );
-            }
-            declaredTotal += Number.isFinite(size) ? size : 0;
-          }
-          const visitIndex = parseNonNegativeIntText(
-            rowObj.visitIndexInput.value,
-            "visit index"
-          );
-          if (!visitIndex.ok) {
-            errors.push(prefix + visitIndex.error);
-          }
-          const postop = parseNonNegativeIntText(
-            rowObj.postopInput.value,
-            "postoperative day"
-          );
-          if (!postop.ok) {
-            errors.push(prefix + postop.error);
-          }
-          const metadata = parseMetadataInput(
-            rowObj.metadataInput.value,
-            state.mode
-          );
-          if (!metadata.ok) {
-            errors.push(prefix + metadata.error);
-          }
-          staged.push({
-            rowId: rowObj.id,
-            apFile: apFile,
-            lateralFile: lateralFile,
-            patient_code: rowObj.patientInput.value.trim(),
-            encounter_code: rowObj.encounterInput.value.trim(),
-            visit_label: rowObj.visitLabelInput.value.trim(),
-            visit_index: visitIndex.value,
-            postoperative_day: postop.value,
-            healing_window: rowObj.healingSelect.value,
-            fracture_location: rowObj.fractureInput.value.trim(),
-            fixation_method: rowObj.fixationInput.value.trim(),
-            ap_orientation: rowObj.apOrientationSelect.value,
-            lateral_orientation: rowObj.lateralOrientationSelect.value,
-            status: rowObj.statusSelect.value,
-            metadata: metadata.value,
-          });
-        });
-        if (declaredTotal > MAX_DECODED_TOTAL_BYTES) {
-          errors.push(
-            "Selected image files exceed the 32 MiB decoded-byte import cap."
+            els.importReadiness,
+            "Choose both images and complete the required fields to enable Import Pairs.",
+            "info"
           );
         }
         return {
-          errors: errors,
-          label: label,
-          allowDuplicate: allowDuplicate,
-          items: staged,
+          validation: validation,
+          filesReady: filesReady,
+          sizeError: preflightError,
         };
       }
 
-      function readAndBuildImportManifest(snapshot) {
-        const reads = snapshot.items.map(function (item) {
-          return Promise.all([
-            readFileBase64(item.apFile),
-            readFileBase64(item.lateralFile),
-          ])
-            .then(function (parts) {
-              return {
-                patient_code: item.patient_code,
-                encounter_code: item.encounter_code,
-                visit_label: item.visit_label,
-                visit_index: item.visit_index,
-                postoperative_day: item.postoperative_day,
-                healing_window: item.healing_window,
-                fracture_location: item.fracture_location,
-                fixation_method: item.fixation_method,
-                status: item.status,
-                metadata: item.metadata,
-                projections: {
-                  AP: {
-                    base64: parts[0],
-                    orientation: item.ap_orientation,
-                  },
-                  lateral: {
-                    base64: parts[1],
-                    orientation: item.lateral_orientation,
-                  },
-                },
-              };
+      function revokePreview(entry) {
+        if (
+          entry &&
+          entry.previewUrl &&
+          typeof URL !== "undefined" &&
+          typeof URL.revokeObjectURL === "function"
+        ) {
+          try {
+            URL.revokeObjectURL(entry.previewUrl);
+          } catch (err) {
+            // Ignore best-effort revoke errors.
+          }
+        }
+      }
+
+      // Any import form/file change invalidates a pending 409 acknowledgement
+      // so an edited or replaced pair can never be resubmitted under the old
+      // allow_duplicate acknowledgement.
+      function cancelPendingDuplicate() {
+        state.pendingDuplicateManifest = null;
+        els.duplicatePanel.hidden = true;
+        els.duplicateAck.checked = false;
+        clearNode(els.duplicateList);
+        els.duplicateSummary.textContent = "";
+        updateDuplicateResubmitState();
+      }
+
+      function resetImportFile(which) {
+        cancelPendingDuplicate();
+        revokePreview(state.importFiles[which]);
+        state.importFiles[which] = null;
+        state.importFileSeq[which] += 1;
+        const nodes = importFileNodes(which);
+        clearNode(nodes.preview);
+        nodes.preview.hidden = true;
+        nodes.fileName.textContent = "";
+        nodes.fileName.hidden = true;
+        nodes.techDetail.textContent = "";
+        nodes.techDetail.hidden = true;
+        nodes.removeBtn.hidden = true;
+        nodes.input.value = "";
+        nodes.dropzone.classList.toggle("has-file", false);
+        nodes.dropzone.classList.toggle("dropzone-error", false);
+        nodes.dropzone.classList.toggle("dragover", false);
+        setStatus(nodes.status, "", "");
+        updateImportButtonState();
+      }
+
+      function setImportFileError(which, message) {
+        cancelPendingDuplicate();
+        revokePreview(state.importFiles[which]);
+        state.importFiles[which] = null;
+        state.importFileSeq[which] += 1;
+        const nodes = importFileNodes(which);
+        clearNode(nodes.preview);
+        nodes.preview.hidden = true;
+        nodes.fileName.textContent = "";
+        nodes.fileName.hidden = true;
+        nodes.techDetail.textContent = "";
+        nodes.techDetail.hidden = true;
+        nodes.removeBtn.hidden = true;
+        nodes.input.value = "";
+        nodes.dropzone.classList.toggle("has-file", false);
+        nodes.dropzone.classList.toggle("dropzone-error", true);
+        setStatus(nodes.status, message, "error");
+        updateImportButtonState();
+      }
+
+      function showImportPreview(which, file, entry) {
+        const nodes = importFileNodes(which);
+        if (
+          typeof document === "undefined" ||
+          typeof document.createElement !== "function"
+        ) {
+          return;
+        }
+        clearNode(nodes.preview);
+        nodes.preview.hidden = true;
+        function reveal(node) {
+          clearNode(nodes.preview);
+          nodes.preview.append(node);
+          nodes.preview.hidden = false;
+        }
+        // Canvas rendering avoids blob:/data: URLs, so the thumbnail also works
+        // under a strict "img-src 'self'" content policy.
+        if (file && typeof createImageBitmap === "function") {
+          const token = state.importFileSeq[which];
+          Promise.resolve()
+            .then(function () {
+              return createImageBitmap(file);
+            })
+            .then(function (bitmap) {
+              if (
+                token !== state.importFileSeq[which] ||
+                state.importFiles[which] !== entry
+              ) {
+                if (typeof bitmap.close === "function") {
+                  bitmap.close();
+                }
+                return;
+              }
+              try {
+                const canvas = document.createElement("canvas");
+                const width = Number(bitmap.width) || 1;
+                const height = Number(bitmap.height) || 1;
+                const scale = Math.min(360 / width, 160 / height, 1);
+                canvas.width = Math.max(1, Math.round(width * scale));
+                canvas.height = Math.max(1, Math.round(height * scale));
+                const ctx =
+                  typeof canvas.getContext === "function"
+                    ? canvas.getContext("2d")
+                    : null;
+                if (!ctx) {
+                  if (typeof bitmap.close === "function") {
+                    bitmap.close();
+                  }
+                  return;
+                }
+                ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                if (typeof bitmap.close === "function") {
+                  bitmap.close();
+                }
+                reveal(canvas);
+              } catch (err) {
+                if (typeof bitmap.close === "function") {
+                  bitmap.close();
+                }
+              }
             })
             .catch(function () {
-              throw new Error("Could not read files for pair row " + item.rowId + ".");
+              // Thumbnail is best-effort; filename/type remain visible.
             });
-        });
-        return Promise.all(reads)
-          .then(function (pairs) {
-            const built = buildImportManifest(
-              {
-                label: snapshot.label || undefined,
-                allowDuplicate: snapshot.allowDuplicate,
-                pairs: pairs,
-              },
-              state.mode
-            );
-            return { errors: built.errors, manifest: built.manifest };
-          })
-          .catch(function (err) {
-            return {
-              errors: [err && err.message ? err.message : "Could not read image files."],
-              manifest: null,
+          return;
+        }
+        if (
+          typeof Blob === "undefined" ||
+          !(file instanceof Blob) ||
+          typeof URL === "undefined" ||
+          typeof URL.createObjectURL !== "function"
+        ) {
+          return;
+        }
+        try {
+          entry.previewUrl = URL.createObjectURL(file);
+          const img = document.createElement("img");
+          img.src = entry.previewUrl;
+          img.alt = "";
+          reveal(img);
+        } catch (err) {
+          entry.previewUrl = null;
+        }
+      }
+
+      function loadImportFile(which, file) {
+        const label = importFileLabel(which);
+        resetImportFile(which);
+        if (!file) {
+          return;
+        }
+        const nodes = importFileNodes(which);
+        const declaredSize = Number(file.size);
+        if (!Number.isFinite(declaredSize) || declaredSize < 1) {
+          setImportFileError(which, label + " is empty. Choose an image file.");
+          return;
+        }
+        if (declaredSize > MAX_PROJECTION_BYTES) {
+          setImportFileError(
+            which,
+            label +
+              " is " +
+              formatBytes(declaredSize) +
+              "; each file must be 15 MiB or smaller."
+          );
+          return;
+        }
+        if (typeof file.arrayBuffer !== "function") {
+          setImportFileError(
+            which,
+            "This browser could not read the " + label.toLowerCase() + "."
+          );
+          return;
+        }
+        const token = state.importFileSeq[which];
+        setStatus(nodes.status, "Reading " + label.toLowerCase() + "…", "info");
+        file
+          .arrayBuffer()
+          .then(function (buffer) {
+            if (token !== state.importFileSeq[which]) {
+              return;
+            }
+            const bytes = asUint8(buffer);
+            if (!bytes || bytes.length < 1) {
+              setImportFileError(which, label + " is empty. Choose an image file.");
+              return;
+            }
+            if (bytes.length > MAX_PROJECTION_BYTES) {
+              setImportFileError(
+                which,
+                label +
+                  " is " +
+                  formatBytes(bytes.length) +
+                  "; each file must be 15 MiB or smaller."
+              );
+              return;
+            }
+            const detected = detectImageType(bytes);
+            if (!detected.ok) {
+              setImportFileError(which, detected.error);
+              return;
+            }
+            const structure = preflightImageStructure(bytes, detected.kind);
+            if (!structure.ok) {
+              setImportFileError(which, structure.error);
+              return;
+            }
+            const entry = {
+              name: file.name ? String(file.name) : label,
+              bytes: bytes,
+              kind: detected.kind,
+              mime: detected.mime,
+              base64: bytesToBase64(bytes),
+              structure: structure,
+              previewUrl: null,
             };
+            state.importFiles[which] = entry;
+            showImportPreview(which, file, entry);
+            nodes.fileName.textContent =
+              entry.name + " · " + entry.kind.toUpperCase();
+            nodes.fileName.hidden = false;
+            nodes.techDetail.textContent = describeImageStructure(entry);
+            nodes.techDetail.hidden = false;
+            nodes.removeBtn.hidden = false;
+            nodes.dropzone.classList.toggle("has-file", true);
+            nodes.dropzone.classList.toggle("dropzone-error", false);
+            setStatus(nodes.status, "", "");
+            updateImportButtonState();
+          })
+          .catch(function () {
+            if (token !== state.importFileSeq[which]) {
+              return;
+            }
+            setImportFileError(
+              which,
+              "Could not read the " + label.toLowerCase() + ". Choose it again."
+            );
           });
+      }
+
+      function openImportPicker(which) {
+        importFileNodes(which).input.click();
+      }
+
+      function wireDropzone(which) {
+        const nodes = importFileNodes(which);
+        nodes.dropzone.addEventListener("click", function (event) {
+          // Programmatic input.click() bubbles back to this handler; avoid a
+          // recursive picker loop.
+          if (event && event.target === nodes.input) {
+            return;
+          }
+          openImportPicker(which);
+        });
+        nodes.input.addEventListener("click", function (event) {
+          if (event && typeof event.stopPropagation === "function") {
+            event.stopPropagation();
+          }
+        });
+        nodes.dropzone.addEventListener("keydown", function (event) {
+          if (
+            event.key === "Enter" ||
+            event.key === " " ||
+            event.key === "Spacebar"
+          ) {
+            if (typeof event.preventDefault === "function") {
+              event.preventDefault();
+            }
+            openImportPicker(which);
+          }
+        });
+        ["dragenter", "dragover"].forEach(function (type) {
+          nodes.dropzone.addEventListener(type, function (event) {
+            if (typeof event.preventDefault === "function") {
+              event.preventDefault();
+            }
+            nodes.dropzone.classList.toggle("dragover", true);
+          });
+        });
+        nodes.dropzone.addEventListener("dragleave", function (event) {
+          if (typeof event.preventDefault === "function") {
+            event.preventDefault();
+          }
+          nodes.dropzone.classList.toggle("dragover", false);
+        });
+        nodes.dropzone.addEventListener("drop", function (event) {
+          if (typeof event.preventDefault === "function") {
+            event.preventDefault();
+          }
+          nodes.dropzone.classList.toggle("dragover", false);
+          const files = event.dataTransfer && event.dataTransfer.files;
+          if (files && files.length) {
+            loadImportFile(which, files[0]);
+          }
+        });
+        nodes.input.addEventListener("change", function () {
+          const file =
+            nodes.input.files && nodes.input.files[0]
+              ? nodes.input.files[0]
+              : null;
+          if (file) {
+            loadImportFile(which, file);
+          }
+        });
+        nodes.removeBtn.addEventListener("click", function () {
+          resetImportFile(which);
+        });
+      }
+
+      function markImportFieldTouched(key) {
+        state.importTouched[key] = true;
+      }
+
+      function refreshImportValidation() {
+        const validation = validateImportPairFields(collectImportInput());
+        renderImportFieldErrors(validation, false);
+        updateImportButtonState();
+        return validation;
+      }
+
+      function resetImportFilesAndFields() {
+        resetImportFile("AP");
+        resetImportFile("lateral");
+        els.importPatientInput.value = "";
+        els.importTimepointInput.value = "";
+        els.importPostopInput.value = "";
+        els.importFractureInput.value = "";
+        els.importFixationInput.value = "";
+        els.importCommentsInput.value = "";
+        state.importTouched = {};
+        clearImportFieldErrors();
+        updateImportButtonState();
       }
 
       function setImportBusy(busy) {
         state.importBusy = busy;
-        els.importBtn.disabled = busy;
         updateDuplicateResubmitState();
+        updateImportButtonState();
       }
 
       function updateDuplicateResubmitState() {
@@ -3640,12 +4621,30 @@
           for (const item of payload.possible_duplicates) {
             list.append(h("li", { text: describeDuplicate(item) }));
           }
-          block.append(
-            h("h3", { text: "Acknowledged duplicate matches" }),
-            list
-          );
+          block.append(h("h3", { text: "Acknowledged duplicate matches" }), list);
         }
         els.importResultContent.append(block);
+      }
+
+      function importSuccessStatus(payload) {
+        const dupNote = payload.duplicate_detected_count
+          ? " Duplicate matches detected " +
+            payload.duplicate_detected_count +
+            ", acknowledged " +
+            payload.duplicate_acknowledged_count +
+            "."
+          : "";
+        return (
+          "Imported " +
+          payload.imported_encounters +
+          " encounter(s) and " +
+          payload.imported_projection_assets +
+          " projection asset(s) in " +
+          payload.import_batch_id +
+          ". This pair is now in the library. No assignments were created — preview and " +
+          "generate an assignment batch (Preview → Generate) before reviewers see it." +
+          dupNote
+        );
       }
 
       function handleImportResult(result, submittedManifest, run, epoch) {
@@ -3661,49 +4660,35 @@
           setStatus(els.importStatus, failureMessage(result), "error");
           return;
         }
-        if (result.ok && isPlainObject(result.payload) && result.payload.status === "imported") {
+        if (
+          result.ok &&
+          isPlainObject(result.payload) &&
+          result.payload.status === "imported"
+        ) {
           setImportBusy(false);
           state.pendingDuplicateManifest = null;
           els.duplicatePanel.hidden = true;
           els.duplicateAck.checked = false;
           clearNode(els.duplicateList);
           els.duplicateSummary.textContent = "";
-          els.importAllowDuplicate.checked = false;
-          els.importLabelInput.value = "";
-          resetPairRows();
-          updateDuplicateResubmitState();
+          state.lastImportPreflight = "";
+          resetImportFilesAndFields();
           renderImportResult(result.payload);
-          const dupNote = result.payload.duplicate_detected_count
-            ? " Duplicate matches detected " +
-              result.payload.duplicate_detected_count +
-              ", acknowledged " +
-              result.payload.duplicate_acknowledged_count +
-              "."
-            : "";
-          setStatus(
-            els.importStatus,
-            "Imported " +
-              result.payload.imported_encounters +
-              " encounter(s) and " +
-              result.payload.imported_projection_assets +
-              " projection asset(s) in " +
-              result.payload.import_batch_id +
-              ". No assignments were created." +
-              dupNote,
-            "ok"
-          );
+          setStatus(els.importStatus, importSuccessStatus(result.payload), "ok");
           invalidateBatchAfterLibraryChange(
             "Library changed by import — preview invalidated; run Preview again before generating."
           );
           loadInventory(undefined, { skipBatchInvalidation: true });
-          if (state.loaded.encounters) {
-            loadEncounters({ skipBatchInvalidation: true });
-          }
+          loadEncounters({ skipBatchInvalidation: true });
           return;
         }
         setImportBusy(false);
-        if (result.status === 409 && isPlainObject(result.payload) && result.payload.error === "duplicate_found") {
-          const info = describeApiError(result.status, result.payload);
+        if (
+          result.status === 409 &&
+          isPlainObject(result.payload) &&
+          result.payload.error === "duplicate_found"
+        ) {
+          const info = describeApiError(result.status, result.payload, state.mode);
           state.pendingDuplicateManifest = submittedManifest;
           clearNode(els.duplicateList);
           for (const item of info.duplicates) {
@@ -3711,7 +4696,8 @@
           }
           els.duplicateSummary.textContent =
             "Import refused with HTTP 409 duplicate_found; nothing was written. " +
-            "Review the possible duplicate match(es) below, then tick the explicit acknowledgement to resubmit with allow_duplicate=true.";
+            "Review the possible duplicate match(es) below, then tick the acknowledgement to " +
+            "resubmit this pair with allow_duplicate=true.";
           els.duplicateAck.checked = false;
           els.duplicatePanel.hidden = false;
           updateDuplicateResubmitState();
@@ -3726,63 +4712,244 @@
         els.duplicatePanel.hidden = true;
         els.duplicateAck.checked = false;
         updateDuplicateResubmitState();
-        setStatus(els.importStatus, failureMessage(result), "error");
+        const info = describeApiError(result.status, result.payload, state.mode);
+        let message = info.message;
+        if (info.code) {
+          message += " Server code: " + info.code + ".";
+        }
+        if (info.kind === "import" && state.lastImportPreflight) {
+          message += " " + state.lastImportPreflight;
+        }
+        if (info.kind === "import") {
+          const code = submittedEncounterCode(submittedManifest);
+          if (!code) {
+            setStatus(els.importStatus, message, "error");
+            return;
+          }
+          // The backend rejects an existing encounter code before it runs
+          // duplicate detection, so a repeat import can otherwise look like an
+          // image/manifest failure. Re-read the library read-only and show the
+          // existing-encounter message when the code is now present.
+          setStatus(
+            els.importStatus,
+            "Import rejected; checking whether this encounter already exists in the library…",
+            "info"
+          );
+          loadEncounters({ skipBatchInvalidation: true }).then(
+            function (refresh) {
+              if (run !== state.importSeq) {
+                return;
+              }
+              if (epoch !== state.sessionEpoch) {
+                // Never let a refresh revive UI after sign-out/epoch change.
+                return;
+              }
+              if (refresh && refresh.ok && findExistingEncounter(code)) {
+                setStatus(
+                  els.importStatus,
+                  existingEncounterMessage(code),
+                  "error"
+                );
+                return;
+              }
+              setStatus(els.importStatus, message, "error");
+            }
+          );
+          return;
+        }
+        setStatus(els.importStatus, message, "error");
       }
 
-      function doImport(forceAllowDuplicate) {
+      function importPairInput() {
+        const validation = validateImportPairFields(collectImportInput());
+        if (
+          !validation.ok ||
+          !state.importFiles.AP ||
+          !state.importFiles.lateral
+        ) {
+          return { validation: validation, pair: null };
+        }
+        const derived = deriveEncounterCode(
+          validation.normalized.patient,
+          validation.normalized.timepoint
+        );
+        if (!derived.ok) {
+          validation.ok = false;
+          validation.errors.timepoint = derived.error;
+          return { validation: validation, pair: null };
+        }
+        return {
+          validation: validation,
+          pair: {
+            patient_code: validation.normalized.patient,
+            encounter_code: derived.value,
+            visit_label: validation.normalized.timepoint,
+            visit_index: null,
+            postoperative_day: validation.normalized.postopDay,
+            healing_window: "unspecified",
+            fracture_location: validation.normalized.fractureLocation,
+            fixation_method: validation.normalized.fixationMethod,
+            metadata: buildCommentsMetadata(validation.normalized.comments),
+            status: "available",
+            projections: {
+              AP: { base64: state.importFiles.AP.base64 },
+              lateral: { base64: state.importFiles.lateral.base64 },
+            },
+          },
+        };
+      }
+
+      function submitImportForm(event) {
+        if (event && typeof event.preventDefault === "function") {
+          event.preventDefault();
+        }
+        if (state.importBusy) {
+          return;
+        }
+        [
+          "patient",
+          "timepoint",
+          "postoperativeDay",
+          "fracture",
+          "fixation",
+          "comments",
+        ].forEach(function (key) {
+          markImportFieldTouched(key);
+        });
+        const validation = validateImportPairFields(collectImportInput());
+        renderImportFieldErrors(validation, true);
+        updateImportButtonState();
+        if (!validation.ok) {
+          setStatus(
+            els.importStatus,
+            "Fix the highlighted fields before importing.",
+            "error"
+          );
+          const focusOrder = [
+            ["patient", els.importPatientInput],
+            ["timepoint", els.importTimepointInput],
+            ["postoperativeDay", els.importPostopInput],
+            ["fracture", els.importFractureInput],
+            ["fixation", els.importFixationInput],
+            ["comments", els.importCommentsInput],
+          ];
+          for (const item of focusOrder) {
+            if (
+              validation.errors[item[0]] &&
+              item[1] &&
+              typeof item[1].focus === "function"
+            ) {
+              item[1].focus();
+              break;
+            }
+          }
+          return;
+        }
+        if (!state.importFiles.AP || !state.importFiles.lateral) {
+          setStatus(
+            els.importStatus,
+            "Choose both an AP and a lateral image before importing.",
+            "error"
+          );
+          return;
+        }
+        const derived = deriveEncounterCode(
+          validation.normalized.patient,
+          validation.normalized.timepoint
+        );
+        if (derived.ok && findExistingEncounter(derived.value)) {
+          // The server rejects a repeat encounter code before duplicate
+          // handling and without honoring allow_duplicate. Block here with a
+          // specific message instead of letting it look like an image error.
+          setStatus(
+            els.importStatus,
+            existingEncounterMessage(derived.value),
+            "error"
+          );
+          if (
+            els.importTimepointInput &&
+            typeof els.importTimepointInput.focus === "function"
+          ) {
+            els.importTimepointInput.focus();
+          }
+          return;
+        }
+        doImport();
+      }
+
+      function doImport() {
         if (state.importBusy) {
           return;
         }
         const epoch = state.sessionEpoch;
         const run = ++state.importSeq;
-        // Claim busy/disable synchronously BEFORE snapshotting and file reads.
         setImportBusy(true);
         state.pendingDuplicateManifest = null;
         els.duplicatePanel.hidden = true;
         els.duplicateAck.checked = false;
         clearNode(els.duplicateList);
         els.duplicateSummary.textContent = "";
-        updateDuplicateResubmitState();
         clearNode(els.importResultContent);
-        setStatus(els.importStatus, "Validating selected files…", "info");
-        // Snapshot all row metadata/File refs synchronously before any await.
-        const snapshot = snapshotImportInput(forceAllowDuplicate);
-        if (snapshot.errors.length) {
+        updateDuplicateResubmitState();
+        const builtInput = importPairInput();
+        const validation = builtInput.validation;
+        const ap = state.importFiles.AP;
+        const lateral = state.importFiles.lateral;
+        if (!validation.ok || !ap || !lateral || !builtInput.pair) {
           setImportBusy(false);
-          setStatus(els.importStatus, snapshot.errors.join(" "), "error");
-          return;
-        }
-        readAndBuildImportManifest(snapshot).then(function (collected) {
-          if (epoch !== state.sessionEpoch || run !== state.importSeq) {
-            return;
-          }
-          if (!collected.manifest) {
-            setImportBusy(false);
-            setStatus(
-              els.importStatus,
-              (collected.errors || ["Import validation failed."]).join(" "),
-              "error"
-            );
-            return;
-          }
+          renderImportFieldErrors(validation, true);
           setStatus(
             els.importStatus,
-            modeAwareCopy(
-              "Uploading {count} pair(s) to the synthetic backend…",
-              "Uploading {count} pair(s) to the admin API…",
-              { count: collected.manifest.pairs.length }
-            ),
-            "info"
+            "The pair is not ready to import. Fix the highlighted fields.",
+            "error"
           );
-          adminFetch("/api/admin/library/import", {
-            method: "POST",
-            body: collected.manifest,
-          }).then(function (result) {
-            if (run !== state.importSeq || resultIsStale(result, epoch)) {
-              return;
-            }
-            handleImportResult(result, collected.manifest, run, epoch);
-          });
+          return;
+        }
+        const preflightError =
+          importPairContentError() || importCombinedSizeError();
+        if (preflightError) {
+          setImportBusy(false);
+          setImportFieldError(els.importSizeError, null, preflightError);
+          setStatus(els.importStatus, preflightError, "error");
+          return;
+        }
+        setStatus(els.importStatus, "Validating image content and sizes…", "info");
+        const built = buildImportManifest(
+          { allowDuplicate: false, pairs: [builtInput.pair] },
+          state.mode
+        );
+        if (!built.ok || !built.manifest) {
+          setImportBusy(false);
+          const reason = (built.errors || ["Import validation failed."]).join(" ");
+          setStatus(
+            els.importStatus,
+            "Client preflight rejected this pair: " + reason,
+            "error"
+          );
+          return;
+        }
+        state.lastImportPreflight =
+          "Client check: AP " +
+          describeImageStructure(ap) +
+          "; lateral " +
+          describeImageStructure(lateral) +
+          ".";
+        setStatus(
+          els.importStatus,
+          modeAwareCopy(
+            "Uploading 1 pair to the synthetic backend…",
+            "Uploading 1 pair to the admin API…"
+          ),
+          "info"
+        );
+        adminFetch("/api/admin/library/import", {
+          method: "POST",
+          body: built.manifest,
+        }).then(function (result) {
+          if (run !== state.importSeq || resultIsStale(result, epoch)) {
+            return;
+          }
+          handleImportResult(result, built.manifest, run, epoch);
         });
       }
 
@@ -4025,7 +5192,7 @@
         setStatus(els.encountersStatus, "Loading library encounters…", "info");
         return adminFetch("/api/admin/library/encounters").then(function (result) {
           if (resultIsStale(result, epoch) || result.status === 401) {
-            return;
+            return null;
           }
           if (
             !result.ok ||
@@ -4033,7 +5200,7 @@
             !Array.isArray(result.payload.encounters)
           ) {
             setStatus(els.encountersStatus, failureMessage(result), "error");
-            return;
+            return result;
           }
           state.encounters.items = result.payload.encounters;
           state.encounters.page = 0;
@@ -4044,6 +5211,7 @@
             "Loaded " + state.encounters.items.length + " library encounter(s).",
             "ok"
           );
+          return result;
         });
       }
 
@@ -5462,13 +6630,12 @@
         els.fixtureExportGuidance.hidden = false;
         els.productionExport.hidden = true;
         els.exportHeading.textContent = "Staff-only export (CLI only)";
-        els.importHeading.textContent = "Import synthetic library pairs";
+        els.importHeading.textContent = "Import synthetic image pairs";
         els.importDescription.textContent =
-          "Adds AP + lateral image pairs to the synthetic master library only. Importing never creates assignments, tasks or locks; assignment batches are generated separately after an explicit preview. A successful import clears/invalidates any accepted batch preview; run Preview again before generating.";
+          "Adds one AP + lateral image pair to the synthetic master library only. Importing never creates assignments, tasks or locks; an assignment batch must be previewed and generated before reviewers see this pair. A successful import invalidates any accepted batch preview.";
         els.reviewersDescription.textContent =
           "Pseudonymous synthetic reviewers from /api/admin/reviewers. New or revived one-time credentials are displayed once and never stored by this console. Production accounts require a display name; fixture reviewers keep using the fixture token flow.";
         els.sessionHeading.textContent = "Staff session (synthetic fixture)";
-        els.importLabelInput.placeholder = "synthetic library batch";
         els.readerIdInput.placeholder = "synthetic-surgeon-2";
         els.encEditMetadataInput.placeholder = "";
         els.disconnectBtn.textContent = "Disconnect & clear token";
@@ -5493,14 +6660,13 @@
         els.fixtureExportGuidance.hidden = true;
         els.productionExport.hidden = false;
         els.exportHeading.textContent = "Staff export";
-        els.importHeading.textContent = "Import library pairs";
+        els.importHeading.textContent = "Import Image Pairs";
         els.importDescription.textContent =
-          "Adds AP + lateral image pairs to the master library only. Importing never creates assignments, tasks or locks; assignment batches are generated separately after an explicit preview. A successful import clears/invalidates any accepted batch preview; run Preview again before generating.";
+          "Adds one AP + lateral image pair to the master library. Importing never creates assignments, tasks or locks; an assignment batch must be previewed and generated before reviewers see this pair. A successful import invalidates any accepted batch preview.";
         els.reviewersDescription.textContent =
           "Reviewers from /api/admin/reviewers. New or revived one-time credentials are displayed once and never stored by this console. Production accounts require a display name.";
         els.sessionView.classList.toggle("production-login", true);
         els.sessionHeading.textContent = "Research Admin sign in";
-        els.importLabelInput.placeholder = "library import batch";
         els.readerIdInput.placeholder = "SYN-R1";
         els.encEditMetadataInput.placeholder = '{"site": "S01"}';
         els.disconnectBtn.textContent = "Sign out";
@@ -5805,13 +6971,27 @@
       els.refreshProgressBtn.addEventListener("click", function () {
         loadProgress();
       });
-      els.parsePatternBtn.addEventListener("click", parsePatternSelection);
-      els.addPairRowBtn.addEventListener("click", function () {
-        addPairRow({});
+      els.importPairForm.addEventListener("submit", submitImportForm);
+      [
+        ["patient", els.importPatientInput],
+        ["timepoint", els.importTimepointInput],
+        ["postoperativeDay", els.importPostopInput],
+        ["fracture", els.importFractureInput],
+        ["fixation", els.importFixationInput],
+        ["comments", els.importCommentsInput],
+      ].forEach(function (item) {
+        item[1].addEventListener("input", function () {
+          cancelPendingDuplicate();
+          markImportFieldTouched(item[0]);
+          refreshImportValidation();
+        });
+        item[1].addEventListener("blur", function () {
+          markImportFieldTouched(item[0]);
+          refreshImportValidation();
+        });
       });
-      els.importBtn.addEventListener("click", function () {
-        doImport(false);
-      });
+      wireDropzone("AP");
+      wireDropzone("lateral");
       els.duplicateAck.addEventListener("change", updateDuplicateResubmitState);
       els.duplicateResubmitBtn.addEventListener("click", doDuplicateResubmit);
       els.refreshEncountersBtn.addEventListener("click", function () {
@@ -5888,7 +7068,7 @@
       });
       els.downloadExportBtn.addEventListener("click", downloadExport);
 
-      updatePairRowsEmpty();
+      updateImportButtonState();
       updateBatchButtons();
       showSession("", "");
       if (state.mode === "supabase") {
@@ -5906,6 +7086,8 @@
       ID_RE: ID_RE,
       HEALING_WINDOWS: HEALING_WINDOWS,
       ORIENTATION_VALUES: ORIENTATION_VALUES,
+      PG_INT4_MAX: PG_INT4_MAX,
+      MAX_COMMENTS_CHARS: MAX_COMMENTS_CHARS,
       escapeHtml: escapeHtml,
       isPlainObject: isPlainObject,
       isValidCode: isValidCode,
@@ -5913,6 +7095,15 @@
       canonicalAsciiJson: canonicalAsciiJson,
       bytesToBase64: bytesToBase64,
       base64DecodedLength: base64DecodedLength,
+      detectImageType: detectImageType,
+      preflightImageStructure: preflightImageStructure,
+      describeImageStructure: describeImageStructure,
+      projectionContentError: projectionContentError,
+      slugTimepoint: slugTimepoint,
+      deriveEncounterCode: deriveEncounterCode,
+      parsePostopDayText: parsePostopDayText,
+      buildCommentsMetadata: buildCommentsMetadata,
+      validateImportPairFields: validateImportPairFields,
       parsePairFilenames: parsePairFilenames,
       parseNonNegativeIntText: parseNonNegativeIntText,
       parseMetadataInput: parseMetadataInput,

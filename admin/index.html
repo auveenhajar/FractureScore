@@ -6,7 +6,7 @@
     <title>FractureScore · Admin console</title>
     <meta name="theme-color" content="#591724" />
     <meta name="robots" content="noindex,nofollow" />
-    <link rel="stylesheet" href="admin.css?v=dashboard" />
+    <link rel="stylesheet" href="admin.css?v=fs38-3" />
   </head>
   <body>
     <header class="app-header">
@@ -97,7 +97,7 @@
           <a href="#panel-inventory">Inventory</a>
           <a href="#panel-settings">Study &amp; settings</a>
           <a href="#panel-progress">Progress</a>
-          <a href="#panel-import">Import pairs</a>
+          <a href="#panel-import">Import image pairs</a>
           <a href="#panel-encounters">Encounters</a>
           <a href="#panel-reviewers">Reviewers</a>
           <a href="#panel-batch">Assignment batch</a>
@@ -167,62 +167,171 @@
 
         <section id="panel-import" class="panel card" aria-labelledby="importHeading">
           <div class="section-head">
-            <h2 id="importHeading">Import synthetic library pairs</h2>
+            <h2 id="importHeading">Import Image Pairs</h2>
           </div>
           <p id="importDescription" class="muted small">
-            Adds AP + lateral image pairs to the synthetic master library only. Importing never
-            creates assignments, tasks or locks; assignment batches are generated separately after
-            an explicit preview. A successful import clears/invalidates any accepted batch preview;
-            run Preview again before generating.
+            Adds one AP + lateral image pair to the study library. Importing never creates
+            assignments, tasks or locks; an assignment batch must be previewed and generated before
+            reviewers see this pair. A successful import invalidates any accepted batch preview.
           </p>
 
-          <div class="form-grid">
+          <div class="import-dropgrid">
+            <div class="dropzone-field">
+              <span class="field-label" id="apDropLabel">AP image</span>
+              <div
+                id="apDropzone"
+                class="dropzone"
+                role="button"
+                tabindex="0"
+                aria-labelledby="apDropLabel"
+                aria-describedby="apDropHint apDropStatus"
+              >
+                <input
+                  id="apFileInput"
+                  class="sr-only"
+                  type="file"
+                  tabindex="-1"
+                  aria-labelledby="apDropLabel"
+                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                />
+                <span class="dropzone-title">Drag and drop or choose a file</span>
+                <span id="apDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
+                <span id="apPreview" class="dropzone-thumb" hidden></span>
+              </div>
+              <div class="dropzone-meta">
+                <span id="apFileName" class="dropzone-filename" hidden></span>
+                <span id="apTechDetail" class="dropzone-tech" hidden></span>
+                <button id="apRemoveBtn" type="button" class="link-button" hidden>Remove</button>
+              </div>
+              <p id="apDropStatus" class="status dropzone-status"></p>
+            </div>
+            <div class="dropzone-field">
+              <span class="field-label" id="lateralDropLabel">Lateral image</span>
+              <div
+                id="lateralDropzone"
+                class="dropzone"
+                role="button"
+                tabindex="0"
+                aria-labelledby="lateralDropLabel"
+                aria-describedby="lateralDropHint lateralDropStatus"
+              >
+                <input
+                  id="lateralFileInput"
+                  class="sr-only"
+                  type="file"
+                  tabindex="-1"
+                  aria-labelledby="lateralDropLabel"
+                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                />
+                <span class="dropzone-title">Drag and drop or choose a file</span>
+                <span id="lateralDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
+                <span id="lateralPreview" class="dropzone-thumb" hidden></span>
+              </div>
+              <div class="dropzone-meta">
+                <span id="lateralFileName" class="dropzone-filename" hidden></span>
+                <span id="lateralTechDetail" class="dropzone-tech" hidden></span>
+                <button id="lateralRemoveBtn" type="button" class="link-button" hidden>Remove</button>
+              </div>
+              <p id="lateralDropStatus" class="status dropzone-status"></p>
+            </div>
+          </div>
+
+          <form id="importPairForm" method="post" autocomplete="off" novalidate>
+            <div class="form-grid">
+              <div class="field">
+                <label for="importPatientInput">Study Patient ID (required)</label>
+                <input
+                  id="importPatientInput"
+                  type="text"
+                  maxlength="128"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  aria-describedby="importPatientHint importPatientError"
+                />
+                <span id="importPatientHint" class="field-hint">
+                  Pseudonymous study ID only — do not enter MRN, name, or date of birth.
+                  Must start with a letter or digit; letters, digits, dot, colon, underscore and
+                  dash allowed. Stored unchanged.
+                </span>
+                <p id="importPatientError" class="field-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="importTimepointInput">Timepoint (required)</label>
+                <input
+                  id="importTimepointInput"
+                  type="text"
+                  maxlength="128"
+                  autocomplete="off"
+                  aria-describedby="importTimepointHint importEncounterHint importTimepointError"
+                />
+                <span id="importTimepointHint" class="field-hint">
+                  Stored verbatim as the visit label; also builds the encounter code.
+                </span>
+                <span id="importEncounterHint" class="field-hint encounter-hint" hidden></span>
+                <p id="importTimepointError" class="field-error" hidden></p>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="importPostopInput">Postoperative day (optional)</label>
+                <input
+                  id="importPostopInput"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="10"
+                  autocomplete="off"
+                  aria-describedby="importPostopError"
+                />
+                <p id="importPostopError" class="field-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="importFractureInput">Fracture location (optional)</label>
+                <input
+                  id="importFractureInput"
+                  type="text"
+                  maxlength="128"
+                  autocomplete="off"
+                  aria-describedby="importFractureError"
+                />
+                <p id="importFractureError" class="field-error" hidden></p>
+              </div>
+              <div class="field">
+                <label for="importFixationInput">Fixation method (optional)</label>
+                <input
+                  id="importFixationInput"
+                  type="text"
+                  maxlength="128"
+                  autocomplete="off"
+                  aria-describedby="importFixationError"
+                />
+                <p id="importFixationError" class="field-error" hidden></p>
+              </div>
+            </div>
             <div class="field">
-              <label for="importLabelInput">Batch label (optional)</label>
-              <input id="importLabelInput" type="text" maxlength="200" placeholder="synthetic library batch" />
+              <label for="importCommentsInput">Comments (optional)</label>
+              <textarea
+                id="importCommentsInput"
+                rows="2"
+                maxlength="2000"
+                spellcheck="false"
+                aria-describedby="importCommentsHint importCommentsError"
+              ></textarea>
+              <span id="importCommentsHint" class="field-hint">
+                Saved only as <code>metadata.comments</code> and left blank when empty. Do not
+                enter patient identifiers. Maximum 2000 characters.
+              </span>
+              <p id="importCommentsError" class="field-error" hidden></p>
             </div>
-            <div class="field checkbox-field">
-              <label for="importAllowDuplicate">
-                <input id="importAllowDuplicate" type="checkbox" />
-                Send with explicit <code>allow_duplicate: true</code> (never default; tick only after
-                reviewing duplicates)
-              </label>
-            </div>
-          </div>
-
-          <div class="subcard">
-            <h3>Select paired image files by filename pattern</h3>
-            <p class="muted small">
-              Pattern: <code>&lt;patient&gt;__&lt;visit&gt;__AP.ext</code> and
-              <code>&lt;patient&gt;__&lt;visit&gt;__LAT.ext</code> with extensions
-              <code>.png</code>, <code>.jpg</code>, <code>.jpeg</code> or <code>.webp</code>.
-              Each complete pair becomes an editable row below; encounter code defaults to
-              <code>&lt;patient&gt;__&lt;visit&gt;</code> and visit label to <code>&lt;visit&gt;</code>.
-              AP and lateral orientation controls default to <code>unspecified (omit)</code> and are
-              sent per projection only when selected.
-            </p>
+            <p id="importSizeError" class="field-error" hidden></p>
+            <p id="importReadiness" class="status"></p>
             <div class="actions">
-              <input
-                id="patternFiles"
-                type="file"
-                multiple
-                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-              />
-              <button id="parsePatternBtn" type="button">Pair selected files by filename</button>
+              <button id="importBtn" type="submit" class="primary import-submit" disabled>
+                Import Pairs
+              </button>
             </div>
-            <p id="patternStatus" class="status" role="status" aria-live="polite"></p>
-          </div>
-
-          <div class="section-head">
-            <h3>Pair rows</h3>
-            <button id="addPairRowBtn" type="button">Add pair row</button>
-          </div>
-          <div id="pairRows" class="pair-rows"></div>
-
-          <div class="actions">
-            <button id="importBtn" type="button" class="primary">Validate &amp; import pairs</button>
-          </div>
-          <p id="importStatus" class="status" role="status" aria-live="polite"></p>
+          </form>
+          <p id="importStatus" class="status"></p>
           <div id="importResultContent"></div>
 
           <div id="duplicatePanel" class="warn-panel" hidden>
@@ -231,8 +340,8 @@
             <ul id="duplicateList" class="duplicate-list"></ul>
             <label class="ack-label" for="duplicateAck">
               <input id="duplicateAck" type="checkbox" />
-              I reviewed these possible duplicates and explicitly acknowledge resubmitting this
-              import with <code>allow_duplicate: true</code>. Existing library rows are retained.
+              I reviewed these possible duplicates and acknowledge resubmitting this pair with
+              <code>allow_duplicate: true</code>. Existing library rows are retained.
             </label>
             <div class="actions">
               <button id="duplicateResubmitBtn" type="button" class="danger" disabled>
@@ -490,8 +599,8 @@
       </section>
     </main>
     <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
-    <script src="admin-runtime-config.js" defer></script>
-    <script src="admin-runtime.js" defer></script>
-    <script src="admin.js?v=dashboard" defer></script>
+    <script src="admin-runtime-config.js?v=fs38-3" defer></script>
+    <script src="admin-runtime.js?v=fs38-3" defer></script>
+    <script src="admin.js?v=fs38-3" defer></script>
   </body>
 </html>
