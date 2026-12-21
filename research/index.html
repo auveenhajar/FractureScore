@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>FractureScore</title>
+    <meta name="theme-color" content="#173b59" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="FractureScore" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icon.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <div><h1>◈ FractureScore</h1></div>
+      <span id="headerLabel"></span>
+    </header>
+    <div id="fixtureBanner" class="synthetic-banner" role="note" hidden>
+      <b>Synthetic fixture UI — NOT production and NOT reviewed for research use.</b>
+      Fabricated data only · local loopback preview.
+    </div>
+    <main id="app"></main>
+    <nav id="reviewNav" class="review-nav" hidden aria-label="Reviewer workspace"></nav>
+    <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
+    <script src="runtime-config.js" defer></script>
+    <script src="state.js" defer></script>
+    <script src="runtime.js" defer></script>
+    <script src="app.js" defer></script>
+  </body>
+</html>

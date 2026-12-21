@@ -1,0 +1,1 @@
+{"name": "FractureScore", "short_name": "FractureScore", "display": "standalone", "scope": "./", "theme_color": "#173b59", "background_color": "#edf3f8", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}, {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"}]}
