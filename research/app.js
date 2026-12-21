@@ -50,6 +50,7 @@
   const SETUP_PREFILL_STORAGE_KEY = "fs_reviewer_setup_prefill_v1";
   let installPrompt = null;
   let pendingServiceWorkerReload = false;
+  let workspaceAnimationTimer;
 
   const ui = {
     screen: "loading",
@@ -1126,6 +1127,7 @@
   // ===== Rendering =====
 
   function renderAll() {
+    clearTimeout(workspaceAnimationTimer);
     syncFixtureChrome();
     const reviewerScreens = [
       "home",
@@ -1402,11 +1404,26 @@
   }
 
   function renderWorkspaceLoading() {
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const motionPreference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     appRoot.innerHTML =
-      '<div class="workspace-loader" role="status"><div aria-hidden="true">' +
-      surgeonArt(reduceMotion ? 0 : 4) +
-      '</div><p>Loading<span class="loading-dots" aria-hidden="true">...</span></p></div>';
+      '<div class="workspace-loader" role="status"><div id="workspaceAvatar" aria-hidden="true"></div>' +
+      '<p>Loading<span class="loading-dots" aria-hidden="true">...</span></p></div>';
+    const avatar = document.getElementById("workspaceAvatar");
+    let scene = 1 + Math.floor(Math.random() * 4);
+
+    function showScene() {
+      if (motionPreference?.matches) {
+        avatar.innerHTML = surgeonArt(0);
+        return;
+      }
+      avatar.innerHTML = surgeonArt(scene);
+      workspaceAnimationTimer = setTimeout(function () {
+        scene = (scene % 4) + 1;
+        showScene();
+      }, scene === 1 || scene === 3 ? 4000 : 7000);
+    }
+
+    showScene();
   }
 
   function renderTransition() {
