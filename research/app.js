@@ -2665,7 +2665,7 @@
     ui.busy = false;
     const outcome = FS.classifySubmitResult(res);
     if (outcome.kind === "locked") {
-      await handleLocked();
+      await handleLocked(res);
       return;
     }
     if (outcome.kind === "unauthorized") {
@@ -2966,7 +2966,7 @@
     window.scrollTo(0, 0);
   }
 
-  async function handleLocked() {
+  async function handleLocked(submitResult) {
     const epoch = ui.sessionEpoch;
     revokeAssetUrls();
     ui.assetGeneration = (ui.assetGeneration || 0) + 1;
@@ -2977,39 +2977,26 @@
     ui.scores = {};
     ui.comment = "";
     ui.viewLoad = {};
+    // Use the authoritative progress returned by the confirmed submission so no
+    // extra progress request (and no "Updating progress" screen) is needed.
+    const serverProgress =
+      submitResult && submitResult.body ? submitResult.body.progress : null;
+    if (serverProgress) {
+      const sanitized = FS.sanitizeProgress(serverProgress, {
+        expectedAuthoritative: !isFixture,
+      });
+      if (sanitized) {
+        ui.progress = sanitized;
+        ui.progressAvailable = true;
+      }
+    }
     ui.busy = true;
-    ui.transitionMessage = "Saved. Updating progress…";
+    ui.transitionMessage = "Loading next assessment…";
     ui.screen = "transition";
-    setLive("Saved. Updating progress.");
     renderAll();
-    let progress = await fetchProgress({ evaluateGoal: true });
-    if (ui.sessionEpoch !== epoch) return;
-    if (progress && progress.unauthorized) {
-      ui.busy = false;
-      handleUnauthorized();
-      return;
-    }
-    if (progress && progress.outdated) {
-      showOutdatedClientError();
-      return;
-    }
-    if (!progress || !progress.ok) {
-      progress = await fetchProgress({ evaluateGoal: true });
-      if (ui.sessionEpoch !== epoch) return;
-      if (progress && progress.unauthorized) {
-        ui.busy = false;
-        handleUnauthorized();
-        return;
-      }
-      if (progress && progress.outdated) {
-        showOutdatedClientError();
-        return;
-      }
-    }
-    const goalOutcome =
-      progress && progress.ok && progress.goalOutcome
-        ? progress.goalOutcome
-        : { status: FS.dailyGoalStatus(null), celebrate: false };
+    const goalOutcome = ui.progressAvailable
+      ? evaluateGoalAfterProgress()
+      : { status: FS.dailyGoalStatus(null), celebrate: false };
     if (goalOutcome.celebrate) {
       const availability = await refreshAvailabilityAfterGoal();
       if (ui.sessionEpoch !== epoch) return;
@@ -3035,9 +3022,6 @@
       window.scrollTo(0, 0);
       return;
     }
-    ui.transitionMessage = "Saved. Loading next assessment…";
-    setLive("Saved. Loading next assessment.");
-    renderAll();
     const res = await apiRequest(taskStartPath());
     if (ui.sessionEpoch !== epoch) return;
     if (res.status === 401) {
