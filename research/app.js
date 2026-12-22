@@ -511,12 +511,34 @@
     ui.assetFailed = {};
   }
 
+  async function fetchSignedAsset(url) {
+    // Short-lived stage-scoped signed Storage URL; fetched directly, no bearer.
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: { Accept: "image/*" },
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
+      if (response && response.status === 200 && typeof response.blob === "function") {
+        return { ok: true, blob: await response.blob() };
+      }
+      return { ok: false, status: response ? response.status : 0, unauthorized: false };
+    } catch (error) {
+      return { ok: false, status: 0, unauthorized: false };
+    }
+  }
+
   async function loadAssetsForTask(task) {
     if (isFixture || !task || task.status !== "stage") return { ok: true };
     const generation = ui.assetGeneration;
     const results = await Promise.all(
       task.views.map(async function (view) {
-        const result = await RT.fetchAsset(view.url);
+        const result = /^https:\/\//i.test(view.url)
+          ? await fetchSignedAsset(view.url)
+          : await RT.fetchAsset(view.url);
         return { projection: view.projection, result: result };
       }),
     );
