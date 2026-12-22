@@ -990,11 +990,10 @@
   }
 
   function copyAppLink(surgeon) {
-    adminFetch("/api/admin/revised/surgeons/app-link", { method: "POST", body: { fullName: surgeon.full_name || "" } }).then(function (res) {
-      if (!res.ok || !res.payload || !res.payload.url) { setStatus(byId("surgeonStatus"), "No reviewer link is configured.", "error"); return; }
-      copyToClipboard(res.payload.url);
-      setStatus(byId("surgeonStatus"), "App link copied to clipboard.", "ok");
-    });
+    var name = surgeon.full_name || "";
+    if (!state.reviewerAppUrl || !name) { setStatus(byId("surgeonStatus"), "No reviewer link is configured.", "error"); return; }
+    copyToClipboard(state.reviewerAppUrl + "?welcome=1#name=" + encodeURIComponent(name));
+    setStatus(byId("surgeonStatus"), "App link copied to clipboard.", "ok");
   }
 
   function renameSurgeon(surgeon) {
