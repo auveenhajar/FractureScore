@@ -1,662 +1,377 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FractureScore · Admin console</title>
-    <meta name="theme-color" content="#591724" />
-    <meta name="robots" content="noindex,nofollow" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0f2b46" />
+    <title>FractureScore · Research Admin</title>
     <link rel="stylesheet" href="admin-fs38-8.css" />
   </head>
   <body>
-    <header class="app-header">
-      <div>
-        <h1>◈ FractureScore <span id="appSubtitle" class="subtitle">Research Admin</span></h1>
-      </div>
-      <div class="header-badges">
-        <span id="studyStatusPill" class="pill pill-study" hidden></span>
-        <span id="fixturePill" class="pill" hidden>Synthetic fixture</span>
-        <button id="disconnectBtn" class="header-signout" type="button" hidden>
-          Disconnect &amp; clear token
-        </button>
-      </div>
-    </header>
-    <div id="syntheticBanner" class="synthetic-banner" role="note" hidden>
-      <b>SYNTHETIC FIXTURE — NOT PRODUCTION AUTH — NOT APPROVED FOR RESEARCH.</b>
-      Loopback-only fabricated data and fixture admin tokens · never use real clinical data, credentials, participant identifiers or clinical images here.
+    <div id="syntheticBanner" class="banner" hidden>
+      <strong>SYNTHETIC FIXTURE</strong> — NOT PRODUCTION AUTH · NOT APPROVED FOR RESEARCH
     </div>
-    <main>
-      <section id="unavailableView" class="card session-card" role="alert" hidden>
-        <h2>Admin console unavailable</h2>
-        <p>This admin console is not configured for this environment.</p>
-      </section>
 
-      <section id="sessionView" class="card session-card" aria-labelledby="sessionHeading" hidden>
-        <h2 id="sessionHeading">Staff session (synthetic fixture)</h2>
-        <div id="fixtureSession" hidden>
-          <p>
-            Paste the fabricated admin token printed once by the synthetic
-            <code>study_backend</code> <code>seed-demo</code> / <code>admin-token</code> output.
-            The token stays in this page's memory only — it is never written to storage, cookies,
-            the URL or logs, and it is cleared when you disconnect or reload.
-          </p>
-          <form id="sessionForm" method="post" autocomplete="off">
-            <label for="adminToken">Admin fixture token</label>
-            <input
-              id="adminToken"
-              name="adminToken"
-              type="password"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              maxlength="256"
-              placeholder="Paste synthetic admin token"
-            />
-            <div class="actions">
-              <button id="connectBtn" type="submit" class="primary">Connect &amp; test inventory</button>
-            </div>
-          </form>
-          <p id="sessionStatus" class="status" role="status" aria-live="polite"></p>
-          <p class="muted small">
-            This console is a local synthetic fixture, not authentication. Do not reuse passwords
-            and never expose it beyond 127.0.0.1.
-          </p>
+    <section id="unavailableView" class="card unavailable" hidden>
+      <h1>Admin console unavailable</h1>
+      <p class="muted">
+        The administrative console could not start. Check that the deployment
+        configuration is complete and reload the page.
+      </p>
+    </section>
+
+    <section id="sessionView" class="session" hidden>
+      <div class="session-card card">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">FS</span>
+          <div>
+            <h1>FractureScore</h1>
+            <p class="muted">Research administration</p>
+          </div>
         </div>
+
         <div id="productionSession" hidden>
+          <h2>Sign in</h2>
           <form id="prodLoginForm" method="post" autocomplete="off">
             <div class="field">
               <label for="adminEmail">Email</label>
-              <input
-                id="adminEmail"
-                name="adminEmail"
-                type="email"
-                autocomplete="username"
-                autocapitalize="off"
-                spellcheck="false"
-                maxlength="512"
-              />
+              <input id="adminEmail" name="adminEmail" type="email" autocomplete="username" required />
             </div>
             <div class="field">
               <label for="adminPassword">Password</label>
-              <input
-                id="adminPassword"
-                name="adminPassword"
-                type="password"
-                autocomplete="current-password"
-                maxlength="1024"
-              />
+              <input id="adminPassword" name="adminPassword" type="password" autocomplete="current-password" required />
             </div>
             <button id="prodLoginBtn" type="submit" class="primary">Sign in</button>
           </form>
           <p id="prodLoginStatus" class="status"></p>
         </div>
+      </div>
+    </section>
+
+    <main id="consoleView" hidden>
+      <header class="app-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">FS</span>
+          <div class="brand-text">
+            <h1>FractureScore Research Admin</h1>
+            <p id="appSubtitle" class="muted">Managing the revised study</p>
+          </div>
+        </div>
+        <div class="header-right">
+          <span id="studyStatusPill" class="pill pill-study">—</span>
+          <button id="disconnectBtn" type="button" class="ghost">Sign out</button>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist" aria-label="Administrative sections">
+        <button id="tabbtn-overview" class="tab" role="tab" aria-selected="true" data-tab="overview">Overview</button>
+        <button id="tabbtn-radiographs" class="tab" role="tab" aria-selected="false" data-tab="radiographs">Radiographs</button>
+        <button id="tabbtn-surgeons" class="tab" role="tab" aria-selected="false" data-tab="surgeons">Surgeons</button>
+        <button id="tabbtn-assignments" class="tab" role="tab" aria-selected="false" data-tab="assignments">Assignments</button>
+        <button id="tabbtn-exports" class="tab" role="tab" aria-selected="false" data-tab="exports">Exports</button>
+        <button id="tabbtn-settings" class="tab" role="tab" aria-selected="false" data-tab="settings">Settings</button>
+      </nav>
+
+      <!-- Overview -->
+      <section id="tab-overview" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-overview">
+        <div id="overviewEnv" class="env-banner card"></div>
+        <div class="stat-grid" id="overviewStats"></div>
+        <div class="quick-actions card">
+          <h3>Quick actions</h3>
+          <div class="row">
+            <button id="qaUpload" type="button" class="primary">Upload radiograph pair</button>
+            <button id="qaAddSurgeon" type="button">Add surgeon</button>
+            <button id="qaAssign" type="button">Generate assignments</button>
+            <button id="qaDownload" type="button">Download study data</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="section-head"><h3>Surgeon progress</h3></div>
+          <div id="overviewSurgeons" class="table-wrap"></div>
+        </div>
       </section>
 
-      <section id="consoleView" hidden>
-        <nav class="dashboard-jump" aria-label="Jump to a dashboard section">
-          <a href="#panel-inventory">Inventory</a>
-          <a href="#panel-settings">Study &amp; settings</a>
-          <a href="#panel-progress">Progress</a>
-          <a href="#panel-import">Import image pairs</a>
-          <a href="#panel-encounters">Encounters</a>
-          <a href="#panel-reviewers">Reviewers</a>
-          <a href="#panel-batch">Assignment batch</a>
-          <a href="#panel-export">Staff export</a>
-          <a href="#panel-revised">Revised study</a>
-          <a href="#panel-revised-admin">Revised admin</a>
-        </nav>
+      <!-- Radiographs -->
+      <section id="tab-radiographs" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-radiographs" hidden>
+        <div class="stat-bar" id="libSummary"></div>
 
-        <section id="panel-inventory" class="panel card" aria-labelledby="inventoryHeading">
+        <div class="card">
           <div class="section-head">
-            <h2 id="inventoryHeading">Library inventory</h2>
-            <button id="refreshInventoryBtn" type="button">Refresh inventory</button>
+            <h3>Radiograph library</h3>
+            <div class="row">
+              <button id="libViewPatient" type="button" class="primary" aria-pressed="true">By patient</button>
+              <button id="libViewAll" type="button" aria-pressed="false">All pairs</button>
+            </div>
           </div>
-          <p class="muted small">
-            Counts come from <code>GET /api/admin/library/inventory</code>. Inventory summaries are
-            metadata only and are not approved eligibility or enrollment rules.
-          </p>
-          <p id="inventoryStatus" class="status" role="status" aria-live="polite"></p>
-          <div id="inventoryContent"></div>
-        </section>
+          <div class="filters">
+            <div class="field"><label for="libSearch">Search</label><input id="libSearch" type="search" placeholder="Patient or pair ID" autocomplete="off" /></div>
+            <div class="field"><label for="libTimepointFilter">Timepoint</label><select id="libTimepointFilter"><option value="">All timepoints</option></select></div>
+            <div class="field"><label for="libStatusFilter">Assignment</label><select id="libStatusFilter">
+              <option value="">All</option>
+              <option value="unassigned">Unassigned</option>
+              <option value="assigned">Assigned</option>
+            </select></div>
+            <div class="field"><label for="libSort">Sort</label><select id="libSort">
+              <option value="patient">Patient, then timepoint</option>
+              <option value="timepoint">Timepoint</option>
+              <option value="assigned">Surgeons assigned</option>
+            </select></div>
+            <div class="row">
+              <button id="libExpandAll" type="button">Expand all</button>
+              <button id="libCollapseAll" type="button">Collapse all</button>
+              <button id="libRefresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <div id="libContent" class="lib-content"></div>
+        </div>
 
-        <section id="panel-settings" class="panel card" aria-labelledby="settingsHeading">
+        <div class="card" id="uploadCard">
           <div class="section-head">
-            <h2 id="settingsHeading">Study &amp; settings</h2>
-            <div class="actions">
-              <span id="settingsPilotBadge" class="badge badge-warn" hidden></span>
-              <button id="refreshSettingsBtn" type="button">Refresh settings</button>
-            </div>
+            <h3>Upload one radiograph pair</h3>
+            <span id="upSessionCount" class="pill">0 uploaded this session</span>
           </div>
-          <p class="muted small">
-            Study, study version and settings from <code>GET /api/admin/settings</code>. The
-            recommended daily goal is a recommendation for planning, not a cap. Window/session
-            settings are displayed read-only and remain provisional until investigator and
-            statistician approval.
-          </p>
-          <p id="settingsStatus" class="status" role="status" aria-live="polite"></p>
-          <div class="data-grid">
-            <div id="settingsStudySummary"></div>
-            <div id="settingsVersionSummary"></div>
-            <div id="settingsWindowsSummary"></div>
-          </div>
-          <form id="settingsForm" method="post" autocomplete="off">
-            <div class="form-grid">
-              <div class="field">
-                <label for="dailyGoalInput">Recommended daily goal (0–10000; recommendation, not a cap)</label>
-                <input id="dailyGoalInput" type="text" inputmode="numeric" maxlength="5" placeholder="15" />
-              </div>
-              <div class="actions">
-                <button id="saveDailyGoalBtn" type="submit" class="primary">Save recommended daily goal</button>
-              </div>
-            </div>
-          </form>
-          <div id="settingsResolvedSummary"></div>
-        </section>
+          <p class="muted small">Upload pairs one at a time so you can verify each patient and timepoint. Bulk import is intentionally not supported.</p>
 
-        <section id="panel-progress" class="panel card" aria-labelledby="progressHeading">
-          <div class="section-head">
-            <h2 id="progressHeading">Reviewer progress</h2>
-            <button id="refreshProgressBtn" type="button">Refresh progress</button>
-          </div>
-          <p class="muted small">
-            Operational counts only from <code>GET /api/admin/reviewers/progress</code>:
-            assigned, completed, remaining, completed today and availability signals. No scores,
-            agreement or reviewer rankings are shown.
-          </p>
-          <p id="progressStatus" class="status" role="status" aria-live="polite"></p>
-          <div id="progressContent" class="table-wrap"></div>
-        </section>
-
-        <section id="panel-import" class="panel card" aria-labelledby="importHeading">
-          <div class="section-head">
-            <h2 id="importHeading">Import Image Pairs</h2>
-          </div>
-          <p id="importDescription" class="muted small" hidden></p>
-
-          <div class="import-dropgrid">
-            <div class="dropzone-field">
-              <span class="field-label" id="apDropLabel">AP image</span>
-              <div
-                id="apDropzone"
-                class="dropzone"
-                role="button"
-                tabindex="0"
-                aria-labelledby="apDropLabel"
-                aria-describedby="apDropHint apDropStatus"
-              >
-                <input
-                  id="apFileInput"
-                  class="sr-only"
-                  type="file"
-                  tabindex="-1"
-                  aria-labelledby="apDropLabel"
-                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-                />
-                <div class="dropzone-empty">
-                  <span class="dropzone-title">Drag and drop or choose a file</span>
-                  <span id="apDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
-                </div>
-                <div id="apFilled" class="dropzone-filled" hidden>
-                  <span id="apPreview" class="dropzone-thumb" hidden></span>
-                  <span id="apFileName" class="dropzone-filename"></span>
-                  <span id="apTechDetail" class="dropzone-tech" hidden></span>
-                </div>
-                <p id="apDropStatus" class="dropzone-status"></p>
-              </div>
-              <button
-                id="apRemoveBtn"
-                type="button"
-                class="dropzone-remove"
-                aria-label="Remove AP image"
-                hidden
-              >
-                ✕
-              </button>
-            </div>
-            <div class="dropzone-field">
-              <span class="field-label" id="lateralDropLabel">Lateral image</span>
-              <div
-                id="lateralDropzone"
-                class="dropzone"
-                role="button"
-                tabindex="0"
-                aria-labelledby="lateralDropLabel"
-                aria-describedby="lateralDropHint lateralDropStatus"
-              >
-                <input
-                  id="lateralFileInput"
-                  class="sr-only"
-                  type="file"
-                  tabindex="-1"
-                  aria-labelledby="lateralDropLabel"
-                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-                />
-                <div class="dropzone-empty">
-                  <span class="dropzone-title">Drag and drop or choose a file</span>
-                  <span id="lateralDropHint" class="dropzone-hint">PNG, JPEG or WebP · 1–15 MiB</span>
-                </div>
-                <div id="lateralFilled" class="dropzone-filled" hidden>
-                  <span id="lateralPreview" class="dropzone-thumb" hidden></span>
-                  <span id="lateralFileName" class="dropzone-filename"></span>
-                  <span id="lateralTechDetail" class="dropzone-tech" hidden></span>
-                </div>
-                <p id="lateralDropStatus" class="dropzone-status"></p>
-              </div>
-              <button
-                id="lateralRemoveBtn"
-                type="button"
-                class="dropzone-remove"
-                aria-label="Remove lateral image"
-                hidden
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-
-          <form id="importPairForm" method="post" autocomplete="off" novalidate>
-            <div class="import-identity-grid">
-              <div class="field">
-                <label for="importPatientInput">Study Patient ID (required)</label>
-                <input
-                  id="importPatientInput"
-                  type="text"
-                  maxlength="128"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  spellcheck="false"
-                  placeholder="Site_ID_Timepoint (i.e. OHSU_001_6W)"
-                  aria-describedby="importPatientError"
-                />
-                <span id="importPatientHint" hidden></span>
-                <p id="importPatientError" class="field-error" hidden></p>
-              </div>
-              <div class="field">
-                <label for="importTimepointInput">Timepoint (required)</label>
-                <input
-                  id="importTimepointInput"
-                  type="text"
-                  maxlength="128"
-                  autocomplete="off"
-                  placeholder="6W, 3M, 6M, 12M"
-                  aria-describedby="importTimepointError"
-                />
-                <span id="importTimepointHint" hidden></span>
-                <span id="importEncounterHint" class="encounter-hint" hidden></span>
-                <p id="importTimepointError" class="field-error" hidden></p>
-              </div>
-            </div>
-            <div class="form-grid">
-              <div class="field">
-                <label for="importPostopInput">Postoperative day (optional)</label>
-                <input
-                  id="importPostopInput"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="10"
-                  autocomplete="off"
-                  aria-describedby="importPostopError"
-                />
-                <p id="importPostopError" class="field-error" hidden></p>
-              </div>
-              <div class="field">
-                <label for="importFractureInput">Fracture location (optional)</label>
-                <input
-                  id="importFractureInput"
-                  type="text"
-                  maxlength="128"
-                  autocomplete="off"
-                  aria-describedby="importFractureError"
-                />
-                <p id="importFractureError" class="field-error" hidden></p>
-              </div>
-              <div class="field">
-                <label for="importFixationInput">Fixation method (optional)</label>
-                <input
-                  id="importFixationInput"
-                  type="text"
-                  maxlength="128"
-                  autocomplete="off"
-                  aria-describedby="importFixationError"
-                />
-                <p id="importFixationError" class="field-error" hidden></p>
-              </div>
+          <div class="upload-grid">
+            <div class="field">
+              <label for="upPatient">Study Patient ID (required)</label>
+              <input id="upPatient" type="text" list="upPatientList" maxlength="64" autocomplete="off" placeholder="OHSU_001" />
+              <datalist id="upPatientList"></datalist>
+              <p class="hint">Pseudonymous study ID only — do not enter MRN, name, or date of birth.</p>
             </div>
             <div class="field">
-              <label for="importCommentsInput">Comments (optional)</label>
-              <textarea
-                id="importCommentsInput"
-                rows="2"
-                maxlength="2000"
-                spellcheck="false"
-                aria-describedby="importCommentsError"
-              ></textarea>
-              <p id="importCommentsError" class="field-error" hidden></p>
-            </div>
-            <p id="importSizeError" class="field-error" hidden></p>
-            <p id="importReadiness" class="status" hidden></p>
-            <div class="actions">
-              <button id="importBtn" type="submit" class="primary import-submit" disabled>
-                Import Pairs
-              </button>
-            </div>
-          </form>
-          <p id="importStatus" class="status"></p>
-          <div id="importResultContent" hidden></div>
-
-          <div id="duplicatePanel" class="warn-panel" hidden>
-            <h3>Possible duplicates — explicit acknowledgement required</h3>
-            <p id="duplicateSummary"></p>
-            <ul id="duplicateList" class="duplicate-list"></ul>
-            <label class="ack-label" for="duplicateAck">
-              <input id="duplicateAck" type="checkbox" />
-              I reviewed these possible duplicates and acknowledge resubmitting this pair with
-              <code>allow_duplicate: true</code>. Existing library rows are retained.
-            </label>
-            <div class="actions">
-              <button id="duplicateResubmitBtn" type="button" class="danger" disabled>
-                Resubmit with explicit allow_duplicate
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <section id="panel-encounters" class="panel card" aria-labelledby="encountersHeading">
-          <div class="section-head">
-            <h2 id="encountersHeading">Library encounters</h2>
-            <button id="refreshEncountersBtn" type="button">Refresh encounters</button>
-          </div>
-          <p class="muted small">
-            Staff-only metadata from <code>GET /api/admin/library/encounters</code> (no image bytes
-            or tokens). The current backend returns the entire encounter list in one response with
-            no server-side pagination or query support, so this console paginates client-side
-            (25 rows per page) only; very large libraries may be slow or hit the proxy 32 MiB
-            response cap. Search and sort run client-side over the loaded metadata.
-          </p>
-          <div class="form-grid encounter-controls">
-            <div class="field">
-              <label for="encSearchInput">Search encounters (patient, encounter, status, visit)</label>
-              <input id="encSearchInput" type="text" maxlength="200" placeholder="SYN-P001 or available" />
-            </div>
-            <div class="field">
-              <label for="encSortSelect">Sort by</label>
-              <select id="encSortSelect">
-                <option value="patient">patient</option>
-                <option value="encounter">encounter</option>
-                <option value="status">status</option>
-                <option value="visit">visit</option>
+              <label for="upTimepoint">Timepoint (required)</label>
+              <select id="upTimepoint">
+                <option value="">Select timepoint…</option>
+                <option value="Immediate postoperative">Immediate postoperative</option>
+                <option value="2 weeks">2 weeks</option>
+                <option value="6 weeks">6 weeks</option>
+                <option value="3 months">3 months</option>
+                <option value="6 months">6 months</option>
+                <option value="12 months">12 months</option>
+                <option value="__other__">Other…</option>
               </select>
+              <input id="upTimepointOther" type="text" maxlength="32" autocomplete="off" placeholder="Custom timepoint" hidden />
             </div>
-            <div class="actions">
-              <button id="encSortDirBtn" type="button">Ascending</button>
+            <div class="field">
+              <label for="upPostop">Postoperative day (optional)</label>
+              <input id="upPostop" type="number" min="0" step="1" inputmode="numeric" />
             </div>
-          </div>
-          <div id="encounterEditPanel" class="subcard" hidden>
-            <h3>Edit encounter <code id="encEditEncounterCode"></code></h3>
-            <form id="encounterEditForm" method="post" autocomplete="off">
-              <div class="form-grid">
-                <div class="field">
-                  <label for="encEditVisitLabel">Visit label (optional)</label>
-                  <input id="encEditVisitLabel" type="text" maxlength="128" />
-                </div>
-                <div class="field">
-                  <label for="encEditVisitIndex">Visit index (optional)</label>
-                  <input id="encEditVisitIndex" type="text" inputmode="numeric" />
-                </div>
-                <div class="field">
-                  <label for="encEditPostopInput">Postoperative day (optional)</label>
-                  <input id="encEditPostopInput" type="text" inputmode="numeric" />
-                </div>
-                <div class="field">
-                  <label for="encEditHealingSelect">Healing window</label>
-                  <select id="encEditHealingSelect">
-                    <option value="6_weeks">6_weeks</option>
-                    <option value="3_months">3_months</option>
-                    <option value="6_months">6_months</option>
-                    <option value="12_months">12_months</option>
-                    <option value="other">other</option>
-                    <option value="unspecified">unspecified</option>
-                  </select>
-                </div>
-              </div>
-              <div class="field">
-                <label for="encEditMetadataInput">Metadata JSON object</label>
-                <textarea id="encEditMetadataInput" rows="3" spellcheck="false"></textarea>
-              </div>
-              <div class="actions">
-                <button id="encEditSaveBtn" type="submit" class="primary">Save encounter changes</button>
-                <button id="encEditCancelBtn" type="button">Cancel</button>
-              </div>
-            </form>
-            <p id="encEditStatus" class="status" role="status" aria-live="polite"></p>
-          </div>
-          <p id="encountersStatus" class="status" role="status" aria-live="polite"></p>
-          <div class="pager">
-            <button id="encPrevBtn" type="button" disabled>Previous</button>
-            <span id="encPageLabel" class="muted"></span>
-            <button id="encNextBtn" type="button" disabled>Next</button>
-          </div>
-          <div id="encountersTableWrap" class="table-wrap"></div>
-        </section>
-
-        <section id="panel-reviewers" class="panel card" aria-labelledby="reviewersHeading">
-          <div class="section-head">
-            <h2 id="reviewersHeading">Reviewers</h2>
-            <button id="refreshReviewersBtn" type="button">Refresh reviewers</button>
-          </div>
-          <p id="reviewersDescription" class="muted small">
-            Pseudonymous synthetic reviewers from <code>/api/admin/reviewers</code>. New or revived
-            one-time credentials are displayed once and never stored by this console. Production
-            accounts require a display name; fixture reviewers keep using the fixture token flow.
-          </p>
-          <div class="form-grid">
-            <form id="reviewerForm" method="post" autocomplete="off">
-              <div class="field">
-                <label for="readerIdInput">Reader ID</label>
-                <input id="readerIdInput" type="text" maxlength="128" placeholder="synthetic-surgeon-2" />
-              </div>
-              <div class="field">
-                <label for="siteCodeInput">Site code</label>
-                <input id="siteCodeInput" type="text" maxlength="128" value="S01" />
-              </div>
-              <div class="field" id="fullNameField" hidden>
-                <label for="fullNameInput">Reviewer display name (required in production)</label>
-                <input id="fullNameInput" type="text" maxlength="200" placeholder="Dr. Ada Lovelace" />
-              </div>
-              <div class="actions">
-                <button id="addReviewerBtn" type="submit" class="primary">Add reviewer</button>
-              </div>
-            </form>
-          </div>
-          <p id="reviewerStatus" class="status" role="status" aria-live="polite"></p>
-
-          <div id="reviewerTokenPanel" class="token-panel" hidden>
-            <h3 id="reviewerTokenHeading">One-time synthetic reviewer token</h3>
-            <p id="reviewerTokenDescription" class="muted small">
-              Copy this fabricated session token now. It is shown once by the backend and is not
-              persisted, logged or stored by this console.
-            </p>
-            <div class="token-row">
-              <code id="newReviewerToken" class="token-value"></code>
-              <button id="copyReviewerTokenBtn" type="button">Copy</button>
-              <button id="dismissReviewerTokenBtn" type="button">Dismiss</button>
+            <div class="field">
+              <label for="upFracture">Fracture location (optional)</label>
+              <input id="upFracture" type="text" maxlength="64" autocomplete="off" />
             </div>
-            <p id="copyTokenStatus" class="status" role="status" aria-live="polite"></p>
-            <p id="reviewerLoginEmailWrap" class="muted small" hidden>
-              Reviewer sign-in email: <code id="reviewerLoginEmail"></code>
-            </p>
-            <div id="reviewerInstallLinkWrap" class="install-link-wrap" hidden>
-              <p class="muted small">
-                Personalized reviewer installation link (display-name fragment only; contains no
-                key, token or reviewer ID). The one-time access key must be sent separately.
-              </p>
-              <div class="token-row">
-                <code id="reviewerInstallLink" class="token-value"></code>
-                <button id="copyReviewerLinkBtn" type="button">Copy link</button>
-              </div>
-              <p id="copyLinkStatus" class="status" role="status" aria-live="polite"></p>
+            <div class="field">
+              <label for="upFixation">Fixation method (optional)</label>
+              <input id="upFixation" type="text" maxlength="64" autocomplete="off" />
+            </div>
+            <div class="field wide">
+              <label for="upNotes">Research notes (optional)</label>
+              <textarea id="upNotes" rows="2" maxlength="500"></textarea>
+              <p class="hint warn-inline">Do not enter patient identifiers in notes.</p>
             </div>
           </div>
 
-          <div id="reviewersTableWrap" class="table-wrap"></div>
-        </section>
-
-        <section id="panel-batch" class="panel card" aria-labelledby="batchHeading">
-          <div class="section-head">
-            <h2 id="batchHeading">Assignment batch (provisional config)</h2>
+          <div class="drop-grid">
+            <div id="upApDrop" class="dropzone" tabindex="0" aria-describedby="upApHint">
+              <p class="drop-title">AP radiograph</p>
+              <p id="upApHint" class="hint">Drag and drop or click to choose a PNG, JPEG or WebP image (max 15&nbsp;MiB).</p>
+              <input id="upApFile" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <div class="preview-wrap" id="upApPreviewWrap" hidden>
+                <img id="upApPreview" alt="AP radiograph preview" />
+                <div class="preview-actions">
+                  <button id="upApEnlarge" type="button" class="ghost">Enlarge</button>
+                  <button id="upApReplace" type="button" class="ghost">Replace</button>
+                  <button id="upApRemove" type="button" class="ghost">Remove</button>
+                </div>
+              </div>
+              <p id="upApName" class="file-name"></p>
+            </div>
+            <div id="upLateralDrop" class="dropzone" tabindex="0" aria-describedby="upLateralHint">
+              <p class="drop-title">Lateral radiograph</p>
+              <p id="upLateralHint" class="hint">Drag and drop or click to choose a PNG, JPEG or WebP image (max 15&nbsp;MiB).</p>
+              <input id="upLateralFile" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <div class="preview-wrap" id="upLateralPreviewWrap" hidden>
+                <img id="upLateralPreview" alt="Lateral radiograph preview" />
+                <div class="preview-actions">
+                  <button id="upLateralEnlarge" type="button" class="ghost">Enlarge</button>
+                  <button id="upLateralReplace" type="button" class="ghost">Replace</button>
+                  <button id="upLateralRemove" type="button" class="ghost">Remove</button>
+                </div>
+              </div>
+              <p id="upLateralName" class="file-name"></p>
+            </div>
           </div>
-          <p class="warn-inline">
-            Provisional planning only — batch quotas, seeds, allowed B conditions, phase order and
-            windows are not approved allocation, seed governance, design freeze or estimand rules.
-            Preview is read-only; Generate writes an immutable batch. Uploading library pairs never
-            auto-generates assignments. Accepted previews are invalidated by import success,
-            inventory/encounter refreshes and returning to this panel; preview and generated
-            config_sha256/library_membership_sha256 are compared and a mismatch is warned. Preview
-            is not a server lock: external concurrent changes between Preview and Generate cannot
-            be prevented by this console (documented limitation). The config textarea and example
-            button are disabled while Generate is in flight. Frozen Arm B window/session settings
-            are PROVISIONAL and not approved; each generated batch freezes its resolved eligibility
-            config/hash.
-          </p>
-          <p id="batchStudyStatus" class="muted small">
-            Study and pilot status load from settings. The revised Arm B template (B1/B2/B5/B7) is
-            PROVISIONAL and not approved.
-          </p>
 
+          <div class="actions">
+            <button id="upSwap" type="button">Swap AP and lateral</button>
+            <button id="upNewPatient" type="button">New patient</button>
+            <button id="upSubmit" type="button" class="primary" disabled>Upload pair</button>
+          </div>
+          <p id="upStatus" class="status"></p>
+          <div id="upDuplicate" class="notice" hidden>
+            <p id="upDuplicateMessage"></p>
+            <div class="row">
+              <button id="upDuplicateForce" type="button" class="primary">Import as separate encounter…</button>
+              <button id="upDuplicateCancel" type="button">Cancel</button>
+            </div>
+            <div id="upDuplicateNameWrap" hidden>
+              <div class="field"><label for="upDuplicateName">Separate fracture / encounter label</label><input id="upDuplicateName" type="text" maxlength="32" placeholder="e.g. fractureB" autocomplete="off" /></div>
+              <button id="upDuplicateConfirm" type="button" class="primary">Import with this label</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Surgeons -->
+      <section id="tab-surgeons" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-surgeons" hidden>
+        <div class="card">
+          <div class="section-head"><h3>Add a surgeon</h3></div>
+          <p class="muted small">Enter the surgeon's display name. The console generates the internal identifiers automatically.</p>
+          <div class="row">
+            <div class="field grow"><label for="surgeonName">Display name</label><input id="surgeonName" type="text" maxlength="120" autocomplete="off" placeholder="synthetic-surgeon-2" /></div>
+            <button id="addSurgeonBtn" type="button" class="primary">Add surgeon</button>
+          </div>
+          <p id="surgeonStatus" class="status"></p>
+          <div id="surgeonOneTime" class="notice" hidden>
+            <p><strong>One-time access key</strong> — share securely; it is not stored and cannot be shown again.</p>
+            <div class="field"><label for="surgeonOneTimeName">Surgeon</label><output id="surgeonOneTimeName"></output></div>
+            <div class="field"><label for="surgeonOneTimeKey">Access key</label><output id="surgeonOneTimeKey" class="mono"></output></div>
+            <div class="row">
+              <button id="surgeonOneTimeCopy" type="button">Copy access key</button>
+              <button id="surgeonOneTimeLink" type="button">Copy app link</button>
+              <button id="surgeonOneTimeClose" type="button" class="ghost">Dismiss</button>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="section-head"><h3>Surgeons</h3><button id="surgeonRefresh" type="button">Refresh</button></div>
+          <div id="surgeonTable" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- Assignments -->
+      <section id="tab-assignments" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-assignments" hidden>
+        <div class="card">
+          <div class="section-head"><h3>Generate assignments</h3></div>
+          <p class="muted small">Assignments are generated only when you preview and confirm. Uploading never assigns automatically.</p>
           <div class="field">
-            <label for="batchConfig">Explicit batch config JSON (<code>fs19-batch-config-v1</code>)</label>
-            <textarea
-              id="batchConfig"
-              rows="14"
-              spellcheck="false"
-              placeholder='Paste explicit batch config JSON here, for example {"config_version":"fs19-batch-config-v1","seed":123,"allowed_b_conditions":["B1","B2","B5","B7"],"phase_order":["B7_origins","primary","pair_first_halves","B2_origins","B5_origins","B1_origins","B_repeats","pair_second_halves","remaining_A1"],"reviewers":[{"reader_id":"...","quotas":{"A1":8}}]}'
-            ></textarea>
+            <label for="assignMode">What do you want to do?</label>
+            <select id="assignMode">
+              <option value="initial">Generate initial assignments</option>
+              <option value="enroll">Assign a new surgeon</option>
+              <option value="additional">Assign additional radiographs</option>
+            </select>
           </div>
-          <p class="muted small">
-            Batch config JSON is pre-scanned before parsing: duplicate keys are rejected and the
-            seed must be a safe integer within ±9007199254740991 in this browser console (use the
-            backend CLI for wider signed 64-bit seeds). Preview is read-only; if Generate has an
-            ambiguous network/5xx outcome, refresh the batch list before retrying.
-          </p>
-          <div class="actions">
-            <button id="loadBatchExampleBtn" type="button">Insert provisional example template (not approved)</button>
-            <button id="previewBatchBtn" type="button" class="primary">Preview (read-only)</button>
-            <button id="generateBatchBtn" type="button" class="danger" disabled>
-              Generate batch from previewed config
-            </button>
-          </div>
-          <p id="batchPreviewStatus" class="status" role="status" aria-live="polite"></p>
-          <div id="batchPreviewContent"></div>
-
-          <div class="section-head">
-            <h3>Existing batches</h3>
-            <button id="refreshBatchesBtn" type="button">Refresh batches</button>
-          </div>
-          <p id="batchesStatus" class="status" role="status" aria-live="polite"></p>
-          <div id="batchesList"></div>
-        </section>
-
-        <section id="panel-export" class="panel card" aria-labelledby="exportHeading">
-          <div class="section-head">
-            <h2 id="exportHeading">Staff-only export (CLI only)</h2>
-          </div>
-          <div id="fixtureExportGuidance">
-            <p>
-              No export HTTP route is exposed and this console has no download button. Staff exports
-              are performed from a terminal against the synthetic SQLite database, writing to a new
-              or empty output directory. Exports never include reviewer/admin tokens or library image
-              bytes.
-            </p>
-            <pre class="command-block"><code>python3 -I -S -B synthetic/study_backend/study_backend.py export --db /path/to/isolated/study.db --out /path/to/isolated/new-export-dir --exported-at 2026-12-20T00:00:00Z</code></pre>
-            <p class="muted small">
-              Replace the example <code>--db</code> and <code>--out</code> paths with your isolated
-              synthetic workspace paths before running. This console never runs the export command
-              for you. Export files remain restricted to authorized research staff.
-            </p>
-          </div>
-          <div id="productionExport" hidden>
-            <p>
-              Download a normalized research JSON bundle from the authenticated admin export
-              endpoint. The bundle is assembled by the server and saved through a browser Blob
-              download; it is not stored by this console.
-            </p>
-            <p class="warn-inline">
-              Formal export excludes pilot data by default. Use the separate pilot scope to retain
-              pilot data in its own bundle; use all only when explicitly intended.
-            </p>
-            <div class="form-grid">
-              <div class="field">
-                <label for="exportScopeSelect">Export scope</label>
-                <select id="exportScopeSelect">
-                  <option value="pilot">pilot</option>
-                  <option value="formal">formal</option>
-                  <option value="all">all</option>
-                </select>
-              </div>
-              <div class="actions">
-                <button id="downloadExportBtn" type="button" class="primary">Download JSON</button>
-              </div>
+          <fieldset class="field">
+            <legend>Surgeons</legend>
+            <div id="assignSurgeons" class="checkbox-list"></div>
+          </fieldset>
+          <details id="assignAdvanced">
+            <summary>Advanced study settings (defaults from the approved configuration)</summary>
+            <div class="upload-grid">
+              <div class="field"><label for="assignCoverage">Reviewers per pair (coverage)</label><input id="assignCoverage" type="number" min="1" /></div>
+              <div class="field"><label for="assignCore">Common-core pairs</label><input id="assignCore" type="number" min="0" /></div>
+              <div class="field"><label for="assignRepeat">Reliability repeats (proportion)</label><input id="assignRepeat" type="number" min="0" max="1" step="0.05" /></div>
+              <div class="field"><label for="assignReserve">Reserve capacity per surgeon</label><input id="assignReserve" type="number" min="0" /></div>
             </div>
-            <p id="exportStatus" class="status" role="status" aria-live="polite"></p>
-            <div id="exportSummary"></div>
-            <p class="muted small">
-              Export downloads are restricted to authorized research staff. The default scope
-              follows the resolved study (pilot studies default to pilot; formal studies default to
-              formal).
-            </p>
-          </div>
-        </section>
-        <section id="panel-revised" class="panel card" aria-labelledby="revisedHeading">
-          <div class="section-head">
-            <h2 id="revisedHeading">Revised study progress and snapshot</h2>
-            <button id="refreshRevisedBtn" type="button">Refresh report</button>
-          </div>
-          <p>
-            Staff-only counts for the revised study (primary matched, reliability and standalone
-            reserve activity) and a reproducible, timestamped snapshot. Reserve activity is reported
-            separately and is never presented as matched-comparison progress. Counts only; no scores,
-            rankings or reserve labels. Collection continues while this report is read.
-          </p>
-          <p id="revisedStatus" class="status" role="status" aria-live="polite"></p>
-          <div id="revisedContent"></div>
-          <p class="muted small">
-            The normalized cortex-level research export is served at
-            <code>/api/admin/revised/export</code> and excludes standalone reserve observations from
-            primary matched analyses by default (each row carries an assignment-category field).
-          </p>
-        </section>
-
-        <section id="panel-revised-admin" class="panel card" aria-labelledby="revisedAdminHeading">
-          <div class="section-head">
-            <h2 id="revisedAdminHeading">Revised study administration</h2>
-          </div>
-          <p class="muted small">Manage the revised study library and generate/activate assignment batches. Activation is atomic and idempotent and never overwrites frozen assignments or submitted scores. Infeasible configurations are rejected.</p>
-          <p id="revisedAdminStatus" class="status" role="status" aria-live="polite"></p>
-          <div class="section-head"><h3>Library</h3><button id="revisedRefreshLibraryBtn" type="button">Refresh library</button></div>
-          <div id="revisedLibraryContent" class="table-wrap"></div>
-          <div class="section-head"><h3>Import pairs</h3></div>
-          <div class="form-grid">
-            <div class="field"><label for="revisedPatientInput">Study Patient ID (pseudonymous)</label><input id="revisedPatientInput" type="text" maxlength="64" autocomplete="off" placeholder="OHSU_001" /></div>
-            <div class="field"><label for="revisedTimepointInput">Timepoint</label><input id="revisedTimepointInput" type="text" maxlength="32" autocomplete="off" placeholder="6W" /></div>
-            <div class="field"><label for="revisedApInput">AP image</label><input id="revisedApInput" type="file" accept="image/png,image/jpeg,image/webp" /></div>
-            <div class="field"><label for="revisedLateralInput">Lateral image</label><input id="revisedLateralInput" type="file" accept="image/png,image/jpeg,image/webp" /></div>
-          </div>
-          <div class="actions"><button id="revisedImportBtn" type="button" class="primary">Import pair</button></div>
-          <p id="revisedImportStatus" class="status" role="status" aria-live="polite"></p>
-          <div class="section-head"><h3>Assignment batch</h3></div>
-          <div class="field"><label for="revisedBatchConfig">Batch config JSON (reviewerCodes, seed, optional sizes)</label><textarea id="revisedBatchConfig" rows="6" spellcheck="false" placeholder='{"reviewerCodes":["R1"],"seed":"batch-1","commonCoreSize":5,"reviewerCoverage":2,"repeatProportion":0.2,"reserveMaxPerReviewer":10}'></textarea></div>
+          </details>
           <div class="actions">
-            <button id="revisedPreviewBtn" type="button">Preview (read-only)</button>
-            <label class="ack-label" for="revisedConfirm"><input id="revisedConfirm" type="checkbox" /> I confirm this previewed configuration</label>
-            <button id="revisedActivateBtn" type="button" class="primary" disabled>Activate batch</button>
+            <button id="assignPreviewBtn" type="button" class="primary">Preview assignments</button>
           </div>
-          <p id="revisedBatchStatus" class="status" role="status" aria-live="polite"></p>
-          <div id="revisedBatchContent"></div>
-        </section>
+          <p id="assignStatus" class="status"></p>
+          <div id="assignPreview" class="preview-box" hidden></div>
+          <div class="actions" id="assignActivateRow" hidden>
+            <label class="ack-label"><input id="assignConfirm" type="checkbox" /> I confirm this previewed configuration</label>
+            <button id="assignActivateBtn" type="button" class="primary" disabled>Confirm &amp; activate</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="section-head"><h3>Study coverage</h3><button id="coverageRefresh" type="button">Refresh</button></div>
+          <div id="coverageSummary" class="stat-bar"></div>
+          <div id="coverageTable" class="table-wrap"></div>
+          <details><summary>Advanced condition breakdown</summary><div id="coverageAdvanced" class="muted small"></div></details>
+        </div>
+      </section>
 
+      <!-- Exports -->
+      <section id="tab-exports" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-exports" hidden>
+        <div class="card">
+          <div class="section-head"><h3>Download research data</h3></div>
+          <p class="muted small">
+            CSV files are convenient for R, Python or Excel. The complete normalised JSON is
+            available for each dataset. Pilot, accelerated synthetic, and formal datasets are
+            kept separate and never combined.
+          </p>
+          <div class="export-grid">
+            <div class="export-item"><div><h4>Assessment data</h4><p class="muted small">Cortex-level scores with full scientific metadata.</p></div><div class="row"><button data-export="assessment" data-format="csv" type="button" class="primary">CSV</button><button data-export="assessment" data-format="json" type="button">JSON</button></div></div>
+            <div class="export-item"><div><h4>Surgeon progress</h4><p class="muted small">Per-surgeon assignments and completions.</p></div><div class="row"><button data-export="surgeon_progress" data-format="csv" type="button" class="primary">CSV</button><button data-export="surgeon_progress" data-format="json" type="button">JSON</button></div></div>
+            <div class="export-item"><div><h4>Radiograph inventory</h4><p class="muted small">Patient, timepoint, and assignment status.</p></div><div class="row"><button data-export="radiograph_inventory" data-format="csv" type="button" class="primary">CSV</button><button data-export="radiograph_inventory" data-format="json" type="button">JSON</button></div></div>
+            <div class="export-item"><div><h4>Assignment history</h4><p class="muted small">Every reviewer–pair assignment and its status.</p></div><div class="row"><button data-export="assignment_history" data-format="csv" type="button" class="primary">CSV</button><button data-export="assignment_history" data-format="json" type="button">JSON</button></div></div>
+            <div class="export-item"><div><h4>Interim research snapshot</h4><p class="muted small">Reproducible, timestamped dataset without pausing collection.</p></div><div class="row"><button data-export="snapshot" data-format="json" type="button" class="primary">Create snapshot</button></div></div>
+          </div>
+          <p id="expStatus" class="status"></p>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-settings" hidden>
+        <div class="card">
+          <div class="section-head"><h3>Study environment</h3><button id="settingsRefresh" type="button">Refresh</button></div>
+          <div id="settingsSummary"></div>
+        </div>
+        <div class="card">
+          <div class="section-head"><h3>Operational settings</h3></div>
+          <div class="row">
+            <div class="field"><label for="dailyGoalInput">Recommended daily scoring goal</label><input id="dailyGoalInput" type="number" min="0" max="1000" /></div>
+            <button id="saveDailyGoalBtn" type="button" class="primary">Save</button>
+          </div>
+          <p class="muted small">This is a recommendation, never a maximum.</p>
+          <p id="settingsStatus" class="status"></p>
+        </div>
+        <details class="card">
+          <summary>Advanced study settings (scientific safeguards)</summary>
+          <p class="muted small">These affect the scientific protocol and are protected. Changing them is blocked for a formal (non-pilot) study.</p>
+          <div class="upload-grid">
+            <div class="field"><label for="advWashoutHours">Washout hours</label><input id="advWashoutHours" type="number" min="0" /></div>
+            <div class="field"><label for="advWashoutCount">Unrelated assessments before repeat</label><input id="advWashoutCount" type="number" min="0" /></div>
+            <div class="field"><label for="advCoverage">Reviewers per pair</label><input id="advCoverage" type="number" min="1" /></div>
+            <div class="field"><label for="advCore">Common-core pairs</label><input id="advCore" type="number" min="0" /></div>
+            <div class="field"><label for="advRepeat">Reliability repeat proportion</label><input id="advRepeat" type="number" min="0" max="1" step="0.05" /></div>
+            <div class="field"><label for="advReserve">Reserve capacity per surgeon</label><input id="advReserve" type="number" min="0" /></div>
+          </div>
+          <button id="saveAdvancedBtn" type="button" class="primary">Save advanced settings</button>
+          <p id="advancedStatus" class="status"></p>
+        </details>
       </section>
     </main>
+
+    <div id="viewer" class="modal" hidden>
+      <div class="modal-backdrop" data-close="viewer"></div>
+      <div class="modal-body">
+        <div class="section-head"><h3 id="viewerTitle">Radiograph pair</h3><button id="viewerClose" type="button" class="ghost">Close</button></div>
+        <div class="viewer-grid">
+          <figure><figcaption>AP</figcaption><div id="viewerAp" class="viewer-img zoomable"></div></figure>
+          <figure><figcaption>Lateral</figcaption><div id="viewerLateral" class="viewer-img zoomable"></div></figure>
+        </div>
+        <div class="row"><button id="viewerZoomIn" type="button">Zoom in</button><button id="viewerZoomOut" type="button">Zoom out</button><button id="viewerReset" type="button">Reset</button></div>
+      </div>
+    </div>
+
+    <div id="confirmDialog" class="modal" hidden>
+      <div class="modal-backdrop" data-close="confirmDialog"></div>
+      <div class="modal-body narrow">
+        <h3 id="confirmTitle">Please confirm</h3>
+        <p id="confirmMessage"></p>
+        <div id="confirmPreview" class="mini-preview"></div>
+        <div class="field" id="confirmReasonWrap" hidden><label for="confirmReason">Reason (recorded for research integrity)</label><input id="confirmReason" type="text" maxlength="200" /></div>
+        <div class="row"><button id="confirmOk" type="button" class="primary">Confirm</button><button id="confirmCancel" type="button">Cancel</button></div>
+      </div>
+    </div>
+
     <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
+
     <script src="admin-runtime-config.js?v=fs38-8" defer></script>
     <script src="admin-runtime.js?v=fs38-8" defer></script>
     <script src="admin.js?v=fs38-8" defer></script>
