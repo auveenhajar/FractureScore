@@ -2531,6 +2531,21 @@
         revisedStatus: byId("revisedStatus"),
         revisedContent: byId("revisedContent"),
         refreshRevisedBtn: byId("refreshRevisedBtn"),
+        revisedAdminStatus: byId("revisedAdminStatus"),
+        revisedRefreshLibraryBtn: byId("revisedRefreshLibraryBtn"),
+        revisedLibraryContent: byId("revisedLibraryContent"),
+        revisedPatientInput: byId("revisedPatientInput"),
+        revisedTimepointInput: byId("revisedTimepointInput"),
+        revisedApInput: byId("revisedApInput"),
+        revisedLateralInput: byId("revisedLateralInput"),
+        revisedImportBtn: byId("revisedImportBtn"),
+        revisedImportStatus: byId("revisedImportStatus"),
+        revisedBatchConfig: byId("revisedBatchConfig"),
+        revisedPreviewBtn: byId("revisedPreviewBtn"),
+        revisedConfirm: byId("revisedConfirm"),
+        revisedActivateBtn: byId("revisedActivateBtn"),
+        revisedBatchStatus: byId("revisedBatchStatus"),
+        revisedBatchContent: byId("revisedBatchContent"),
         importHeading: byId("importHeading"),
         importDescription: byId("importDescription"),
         importPairForm: byId("importPairForm"),
@@ -4152,6 +4167,115 @@
             "Loaded revised study snapshot and per-reviewer progress (counts only; no scores, rankings or reserve labels).",
             "ok"
           );
+        });
+      }
+
+
+      // -- Revised study administration (library + assignment batches) ------
+      let revisedPreviewed = null;
+      function revisedFileToBase64(file) {
+        return new Promise(function (resolve, reject) {
+          const reader = new FileReader();
+          reader.onload = function () { resolve(String(reader.result).split(",")[1]); };
+          reader.onerror = function () { reject(new Error("read")); };
+          reader.readAsDataURL(file);
+        });
+      }
+      function renderRevisedLibrary(payload) {
+        clearNode(els.revisedLibraryContent);
+        if (!isPlainObject(payload)) return;
+        const summary = document.createElement("p");
+        summary.className = "muted";
+        summary.textContent = "Encounters: " + payload.encounters + " · patients: " + payload.patients + " · validated pairs: " + payload.validatedPairs;
+        els.revisedLibraryContent.append(summary);
+        const list = Array.isArray(payload.encountersList) ? payload.encountersList : [];
+        if (list.length) {
+          els.revisedLibraryContent.append(revisedTable(
+            ["Encounter", "Patient", "Timepoint", "Status", "Assets", "Validated"],
+            list.map(function (e) { return [e.encounter_code, e.patient_code, e.visit_index, e.library_status, e.assets, e.validated_assets]; })
+          ));
+        }
+      }
+      function loadRevisedLibrary() {
+        setStatus(els.revisedAdminStatus, "Loading revised-study library…", "info");
+        return adminFetch("/api/admin/revised/library").then(function (result) {
+          if (result.status === 401) return;
+          if (!result.ok) { setStatus(els.revisedAdminStatus, result.status === 404 ? "Revised library is not available from this backend." : failureMessage(result), "error"); return; }
+          renderRevisedLibrary(result.payload);
+          setStatus(els.revisedAdminStatus, "Library loaded.", "ok");
+        });
+      }
+      function submitRevisedImport() {
+        const patient = els.revisedPatientInput.value.trim();
+        const timepoint = els.revisedTimepointInput.value.trim();
+        const apFile = els.revisedApInput.files && els.revisedApInput.files[0];
+        const lateralFile = els.revisedLateralInput.files && els.revisedLateralInput.files[0];
+        if (!patient || !timepoint || !apFile || !lateralFile) { setStatus(els.revisedImportStatus, "Patient ID, timepoint and both images are required.", "error"); return; }
+        setStatus(els.revisedImportStatus, "Importing pair…", "info");
+        Promise.all([revisedFileToBase64(apFile), revisedFileToBase64(lateralFile)]).then(function (b64) {
+          return adminFetch("/api/admin/revised/library/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ pairs: [{ patientCode: patient, timepoint: timepoint, apBase64: b64[0], lateralBase64: b64[1] }] }),
+          });
+        }).then(function (result) {
+          if (result.status === 401) return;
+          if (!result.ok || !isPlainObject(result.payload)) { setStatus(els.revisedImportStatus, result.status === 404 ? "Revised import is not available from this backend." : failureMessage(result), "error"); return; }
+          const p = result.payload;
+          setStatus(els.revisedImportStatus, "Imported " + (p.importedPairs || 0) + " pair(s); skipped " + ((p.skipped || []).length) + ".", (p.importedPairs ? "ok" : "error"));
+          loadRevisedLibrary();
+        }).catch(function () { setStatus(els.revisedImportStatus, "Import failed.", "error"); });
+      }
+      function renderRevisedBatch(payload) {
+        clearNode(els.revisedBatchContent);
+        if (!isPlainObject(payload)) return;
+        els.revisedBatchContent.append(revisedTable(
+          ["Reviewers", "Available pairs", "Common core", "Distributed", "Assignments", "Tasks", "Reliability repeats", "AP-first", "Lateral-first", "Reserves", "Feasible"],
+          [[payload.reviewers, payload.availablePairs, payload.commonCorePairs, payload.distributedPairs, payload.assignments, payload.tasks, payload.reliabilityRepeats, payload.AP_first, payload.lateral_first, payload.reserves, payload.feasible ? "yes" : "no"]]
+        ));
+        if (Array.isArray(payload.warnings) && payload.warnings.length) {
+          const warn = document.createElement("p");
+          warn.className = "warn-inline";
+          warn.textContent = "Warnings: " + payload.warnings.join("; ");
+          els.revisedBatchContent.append(warn);
+        }
+      }
+      function revisedBatchConfigValue() {
+        const parsed = JSON.parse(els.revisedBatchConfig.value);
+        return parsed;
+      }
+      function previewRevisedBatch() {
+        let config;
+        try { config = revisedBatchConfigValue(); } catch (error) { setStatus(els.revisedBatchStatus, "Batch config is not valid JSON.", "error"); return; }
+        revisedPreviewed = null; els.revisedActivateBtn.disabled = true;
+        setStatus(els.revisedBatchStatus, "Computing preview…", "info");
+        adminFetch("/api/admin/revised/batch/preview", {
+          method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(config),
+        }).then(function (result) {
+          if (result.status === 401) return;
+          if (!result.ok || !isPlainObject(result.payload)) { setStatus(els.revisedBatchStatus, result.status === 404 ? "Revised batch preview is not available from this backend." : failureMessage(result), "error"); return; }
+          renderRevisedBatch(result.payload);
+          revisedPreviewed = config;
+          setStatus(els.revisedBatchStatus, result.payload.feasible ? "Feasible. Set the confirmation checkbox to activate." : "Infeasible configuration — activation is refused.", result.payload.feasible ? "ok" : "error");
+        });
+      }
+      function syncRevisedActivate() {
+        els.revisedActivateBtn.disabled = !(revisedPreviewed && els.revisedConfirm.checked);
+      }
+      function activateRevisedBatch() {
+        if (!revisedPreviewed) { setStatus(els.revisedBatchStatus, "Preview the batch first.", "error"); return; }
+        if (!els.revisedConfirm.checked) { setStatus(els.revisedBatchStatus, "Confirm the previewed configuration before activating.", "error"); return; }
+        setStatus(els.revisedBatchStatus, "Activating batch…", "info");
+        adminFetch("/api/admin/revised/batch/create", {
+          method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ config: revisedPreviewed, confirm: true }),
+        }).then(function (result) {
+          if (result.status === 401) return;
+          if (!result.ok || !isPlainObject(result.payload)) { setStatus(els.revisedBatchStatus, failureMessage(result), "error"); return; }
+          const p = result.payload;
+          setStatus(els.revisedBatchStatus, "Activated: " + p.assignments + " assignments, " + p.tasks + " tasks, " + p.reserves + " reserves.", "ok");
+          revisedPreviewed = null; els.revisedConfirm.checked = false; els.revisedActivateBtn.disabled = true;
+          loadRevisedLibrary();
         });
       }
 
@@ -7164,6 +7288,12 @@
           loadRevised();
         });
       }
+      els.revisedRefreshLibraryBtn.addEventListener("click", loadRevisedLibrary);
+      els.revisedImportBtn.addEventListener("click", submitRevisedImport);
+      els.revisedPreviewBtn.addEventListener("click", previewRevisedBatch);
+      els.revisedConfirm.addEventListener("change", syncRevisedActivate);
+      els.revisedBatchConfig.addEventListener("input", function () { revisedPreviewed = null; els.revisedActivateBtn.disabled = true; });
+      els.revisedActivateBtn.addEventListener("click", activateRevisedBatch);
       els.importPairForm.addEventListener("submit", submitImportForm);
       [
         ["patient", els.importPatientInput],

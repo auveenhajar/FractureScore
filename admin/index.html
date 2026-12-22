@@ -103,6 +103,7 @@
           <a href="#panel-batch">Assignment batch</a>
           <a href="#panel-export">Staff export</a>
           <a href="#panel-revised">Revised study</a>
+          <a href="#panel-revised-admin">Revised admin</a>
         </nav>
 
         <section id="panel-inventory" class="panel card" aria-labelledby="inventoryHeading">
@@ -624,6 +625,35 @@
             primary matched analyses by default (each row carries an assignment-category field).
           </p>
         </section>
+
+        <section id="panel-revised-admin" class="panel card" aria-labelledby="revisedAdminHeading">
+          <div class="section-head">
+            <h2 id="revisedAdminHeading">Revised study administration</h2>
+          </div>
+          <p class="muted small">Manage the revised study library and generate/activate assignment batches. Activation is atomic and idempotent and never overwrites frozen assignments or submitted scores. Infeasible configurations are rejected.</p>
+          <p id="revisedAdminStatus" class="status" role="status" aria-live="polite"></p>
+          <div class="section-head"><h3>Library</h3><button id="revisedRefreshLibraryBtn" type="button">Refresh library</button></div>
+          <div id="revisedLibraryContent" class="table-wrap"></div>
+          <div class="section-head"><h3>Import pairs</h3></div>
+          <div class="form-grid">
+            <div class="field"><label for="revisedPatientInput">Study Patient ID (pseudonymous)</label><input id="revisedPatientInput" type="text" maxlength="64" autocomplete="off" placeholder="OHSU_001" /></div>
+            <div class="field"><label for="revisedTimepointInput">Timepoint</label><input id="revisedTimepointInput" type="text" maxlength="32" autocomplete="off" placeholder="6W" /></div>
+            <div class="field"><label for="revisedApInput">AP image</label><input id="revisedApInput" type="file" accept="image/png,image/jpeg,image/webp" /></div>
+            <div class="field"><label for="revisedLateralInput">Lateral image</label><input id="revisedLateralInput" type="file" accept="image/png,image/jpeg,image/webp" /></div>
+          </div>
+          <div class="actions"><button id="revisedImportBtn" type="button" class="primary">Import pair</button></div>
+          <p id="revisedImportStatus" class="status" role="status" aria-live="polite"></p>
+          <div class="section-head"><h3>Assignment batch</h3></div>
+          <div class="field"><label for="revisedBatchConfig">Batch config JSON (reviewerCodes, seed, optional sizes)</label><textarea id="revisedBatchConfig" rows="6" spellcheck="false" placeholder='{"reviewerCodes":["R1"],"seed":"batch-1","commonCoreSize":5,"reviewerCoverage":2,"repeatProportion":0.2,"reserveMaxPerReviewer":10}'></textarea></div>
+          <div class="actions">
+            <button id="revisedPreviewBtn" type="button">Preview (read-only)</button>
+            <label class="ack-label" for="revisedConfirm"><input id="revisedConfirm" type="checkbox" /> I confirm this previewed configuration</label>
+            <button id="revisedActivateBtn" type="button" class="primary" disabled>Activate batch</button>
+          </div>
+          <p id="revisedBatchStatus" class="status" role="status" aria-live="polite"></p>
+          <div id="revisedBatchContent"></div>
+        </section>
+
       </section>
     </main>
     <div id="liveRegion" class="sr-only" role="status" aria-live="polite"></div>
