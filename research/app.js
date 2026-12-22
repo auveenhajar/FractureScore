@@ -268,6 +268,7 @@
       ui.screen === "scoring" ||
       ui.screen === "loading" ||
       ui.screen === "transition" ||
+      ui.screen === "saved" ||
       ui.screen === "goal" ||
       ui.screen === "caughtup"
     ) {
@@ -1155,6 +1156,7 @@
       "progress",
       "profile",
       "scoring",
+      "saved",
       "goal",
       "caughtup",
       "transition",
@@ -1183,6 +1185,7 @@
     if (ui.screen === "welcome") result = renderWelcome();
     else if (ui.screen === "setup") result = renderSetup();
     else if (ui.screen === "loading") result = isFixture ? renderTransition() : renderWorkspaceLoading();
+    else if (ui.screen === "saved") result = renderSaved();
     else if (ui.screen === "transition") result = renderTransition();
     else if (ui.screen === "loaderror") result = renderLoadError();
     else if (ui.screen === "home") result = renderHome();
@@ -1433,6 +1436,21 @@
       '<div class="workspace-loader" role="status"><div aria-hidden="true">' +
       surgeonArt(reduceMotion ? 0 : workspaceLoadingScene) +
       '</div><p>Loading<span class="loading-dots" aria-hidden="true">...</span></p></div>';
+  }
+
+  function renderSaved() {
+    // Post-save completion screen: the response is already durably committed
+    // (the API confirmed the lock) and progress comes from that response.
+    const status = FS.dailyGoalStatus(ui.progressAvailable ? ui.progress : null);
+    const goalLine = status && status.available
+      ? "Assessments today: " + status.completed + (status.hasGoal ? " (goal " + status.goal + ")" : "")
+      : "";
+    appRoot.innerHTML =
+      '<div class="card"><h2>Saved</h2>' +
+      '<p class="muted">Your response was saved. Continue when you are ready for the next assessment.</p>' +
+      (goalLine ? '<p class="muted">' + esc(goalLine) + "</p>" : "") +
+      '<div class="actions"><button type="button" class="primary workspace-action" data-action="continue-scoring">Continue scoring \u2192</button>' +
+      '<button type="button" class="workspace-action" data-action="finish-day">Back to Home</button></div></div>';
   }
 
   function renderTransition() {
@@ -2999,8 +3017,7 @@
     ui.scores = {};
     ui.comment = "";
     ui.viewLoad = {};
-    // Use the authoritative progress returned by the confirmed submission so no
-    // extra progress request (and no "Updating progress" screen) is needed.
+    // Authoritative progress from the confirmed submission (no extra request).
     const serverProgress =
       submitResult && submitResult.body ? submitResult.body.progress : null;
     if (serverProgress) {
@@ -3012,10 +3029,6 @@
         ui.progressAvailable = true;
       }
     }
-    ui.busy = true;
-    ui.transitionMessage = "Loading next assessment…";
-    ui.screen = "transition";
-    renderAll();
     const goalOutcome = ui.progressAvailable
       ? evaluateGoalAfterProgress()
       : { status: FS.dailyGoalStatus(null), celebrate: false };
@@ -3029,7 +3042,6 @@
       }
       if (availability.outdated) {
         ui.busy = false;
-        ui.transitionMessage = "";
         ui.loadError = OUTDATED_CLIENT_MESSAGE;
         ui.loadErrorOrigin = "boot";
         ui.screen = "loaderror";
@@ -3044,69 +3056,13 @@
       window.scrollTo(0, 0);
       return;
     }
-    const res = await apiRequest(taskStartPath());
-    if (ui.sessionEpoch !== epoch) return;
-    if (res.status === 401) {
-      ui.busy = false;
-      handleUnauthorized();
-      return;
-    }
-    if (res.status === 426) {
-      ui.busy = false;
-      ui.transitionMessage = "";
-      ui.loadError = OUTDATED_CLIENT_MESSAGE;
-      ui.loadErrorOrigin = "resume";
-      ui.screen = "loaderror";
-      renderAll();
-      return;
-    }
-    if (res.status !== 200) {
-      ui.busy = false;
-      ui.transitionMessage = "";
-      ui.loadError = "Saved, but the next assessment could not be loaded.";
-      ui.loadErrorOrigin = "resume";
-      ui.screen = "loaderror";
-      renderAll();
-      return;
-    }
-    const task = FS.sanitizeTask(res.body);
-    if (!task) {
-      ui.busy = false;
-      ui.transitionMessage = "";
-      ui.loadError = modeText(
-        "The synthetic fixture response was not in the expected format.",
-        "The study server response was not in the expected format.",
-      );
-      ui.loadErrorOrigin = "resume";
-      ui.screen = "loaderror";
-      renderAll();
-      return;
-    }
-    applyTask(task);
-    if (!isFixture && task.status === "stage") {
-      const assets = await loadAssetsForTask(task);
-      if (ui.sessionEpoch !== epoch) return;
-      if (assets.stale) return;
-      if (assets.unauthorized) {
-        ui.busy = false;
-        ui.transitionMessage = "";
-        handleUnauthorized();
-        return;
-      }
-    }
+    // Confirmed save only. The completion screen shows the updated progress and
+    // a Continue control; the next assessment is not started or exposed until
+    // the surgeon continues (preserving exposure timestamps and control).
     ui.busy = false;
     ui.transitionMessage = "";
-    if (task.status === "complete") {
-      if (ui.scoringSession) {
-        ui.scoringSession = false;
-        ui.screen = "caughtup";
-      } else {
-        ui.tab = "home";
-        ui.screen = "home";
-      }
-    } else {
-      ui.screen = ui.scoringSession ? "scoring" : "home";
-    }
+    ui.scoringSession = true;
+    ui.screen = "saved";
     renderAll();
     window.scrollTo(0, 0);
   }
