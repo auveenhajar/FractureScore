@@ -316,12 +316,6 @@
   }
 
   // ----------------------------------------------------------------- Overview
-  function envLabel(environment) {
-    if (environment === "accelerated_synthetic") return "Accelerated synthetic study — not formal research data";
-    if (environment === "pilot") return "Pilot study — synthetic/authorized demonstration data";
-    return "Formal study";
-  }
-
   function loadOverview() {
     var stats = byId("overviewStats");
     var env = byId("overviewEnv");
@@ -334,14 +328,13 @@
       }
       var data = res.payload;
       var study = data.study || {};
-      var environment = study.environment || "pilot";
       clear(env);
-      env.className = "env-banner card env-" + environment;
-      env.appendChild(el("span", { class: "pill pill-study", text: study.study_code || "study" }));
-      env.appendChild(el("strong", { text: envLabel(environment) }));
+      env.className = "env-banner card";
+      env.appendChild(el("span", { class: "pill pill-study", text: "Revised study v2" }));
+      env.appendChild(el("strong", { text: "Active — ready for uploads, assignments and scoring" }));
       var pill = byId("studyStatusPill");
-      pill.textContent = (study.study_code || "study") + " · " + (environment === "formal" ? "Formal" : environment === "pilot" ? "Pilot" : "Accelerated");
-      byId("appSubtitle").textContent = "Managing " + (study.title || "the revised study");
+      pill.textContent = "Revised study v2 · Active";
+      byId("appSubtitle").textContent = "Managing the revised study";
 
       var s = data.stats || {};
       clear(stats);
@@ -442,24 +435,15 @@
       seen[code] = true;
       list.appendChild(el("option", { value: code }));
     }
-    // timepoint filter options
-    var filter = byId("libTimepointFilter");
-    var current = filter.value;
-    clear(filter);
-    filter.appendChild(el("option", { value: "", text: "All timepoints" }));
-    for (var t = 0; t < TIMEPOINTS.length; t += 1) {
-      filter.appendChild(el("option", { value: TIMEPOINTS[t], text: TIMEPOINTS[t] }));
-    }
-    filter.value = current;
   }
 
   function filteredPairs() {
     var lib = state.library || { pairs: [] };
     var search = byId("libSearch").value.trim().toLowerCase();
-    var tp = byId("libTimepointFilter").value;
+    var tp = byId("libTimepointFilter").value.trim().toLowerCase();
     var status = byId("libStatusFilter").value;
     var rows = (lib.pairs || []).filter(function (p) {
-      if (tp && p.visit_label !== tp) return false;
+      if (tp && String(p.visit_label || "").toLowerCase().indexOf(tp) === -1) return false;
       if (status === "unassigned" && p.assigned_surgeons > 0) return false;
       if (status === "assigned" && p.assigned_surgeons === 0) return false;
       if (search) {
@@ -470,11 +454,16 @@
     });
     var sort = byId("libSort").value;
     rows.sort(function (a, b) {
-      if (sort === "timepoint") return (a.visit_index === null ? 999 : a.visit_index) - (b.visit_index === null ? 999 : b.visit_index);
+      if (sort === "timepoint") {
+        // Alphabetical by the typed timepoint label, as requested.
+        var t = String(a.visit_label || "").localeCompare(String(b.visit_label || ""));
+        if (t !== 0) return t;
+        return a.patient_code.localeCompare(b.patient_code);
+      }
       if (sort === "assigned") return b.assigned_surgeons - a.assigned_surgeons;
       var pc = a.patient_code.localeCompare(b.patient_code);
       if (pc !== 0) return pc;
-      return (a.visit_index === null ? 999 : a.visit_index) - (b.visit_index === null ? 999 : b.visit_index);
+      return String(a.visit_label || "").localeCompare(String(b.visit_label || ""));
     });
     return rows;
   }
@@ -521,8 +510,7 @@
       map[code].push(pairs[i]);
     }
     order.sort();
-    for (var o = 0; o < order.length; o += 1) {
-      var patientCode = order[o];
+    order.forEach(function (patientCode) {
       var list = map[patientCode];
       var times = list.map(function (p) { return p.visit_label || "(no timepoint)"; });
       var card = el("div", { class: "patient-card" });
@@ -538,7 +526,7 @@
       card.appendChild(head);
       card.appendChild(body);
       content.appendChild(card);
-    }
+    });
     if (order.length === 0) content.appendChild(el("p", { class: "muted", text: "No radiograph pairs match the filters." }));
   }
 
@@ -601,9 +589,7 @@
   }
 
   function currentTimepoint() {
-    var select = byId("upTimepoint").value;
-    if (select === "__other__") return byId("upTimepointOther").value.trim();
-    return select;
+    return byId("upTimepoint").value.trim();
   }
 
   function syncUploadReady() {
@@ -681,8 +667,6 @@
     byId("upFixation").value = "";
     byId("upNotes").value = "";
     byId("upTimepoint").value = "";
-    byId("upTimepointOther").value = "";
-    byId("upTimepointOther").hidden = true;
     clearImage("ap");
     clearImage("lateral");
     byId("upDuplicate").hidden = true;
@@ -694,7 +678,6 @@
     activateTab("radiographs");
     byId("upPatient").value = patientCode;
     byId("upTimepoint").value = "";
-    byId("upTimepointOther").hidden = true;
     byId("uploadCard").scrollIntoView({ behavior: "smooth", block: "start" });
     byId("upTimepoint").focus();
   }
@@ -1285,19 +1268,15 @@
     byId("libViewPatient").addEventListener("click", function () { setLibraryView("patient"); });
     byId("libViewAll").addEventListener("click", function () { setLibraryView("all"); });
     byId("libSearch").addEventListener("input", renderLibrary);
-    byId("libTimepointFilter").addEventListener("change", renderLibrary);
+    byId("libTimepointFilter").addEventListener("input", renderLibrary);
     byId("libStatusFilter").addEventListener("change", renderLibrary);
     byId("libSort").addEventListener("change", renderLibrary);
     byId("libRefresh").addEventListener("click", function () { loadLibraryData(); });
     byId("libExpandAll").addEventListener("click", function () { byId("libContent").dataset.expanded = "true"; renderLibrary(); });
     byId("libCollapseAll").addEventListener("click", function () { byId("libContent").dataset.expanded = "false"; renderLibrary(); });
 
-    byId("upTimepoint").addEventListener("change", function () {
-      byId("upTimepointOther").hidden = byId("upTimepoint").value !== "__other__";
-      syncUploadReady();
-    });
     byId("upPatient").addEventListener("input", syncUploadReady);
-    byId("upTimepointOther").addEventListener("input", syncUploadReady);
+    byId("upTimepoint").addEventListener("input", syncUploadReady);
     byId("upSubmit").addEventListener("click", function () { submitUpload(false, null); });
     byId("upSwap").addEventListener("click", swapImages);
     byId("upNewPatient").addEventListener("click", newPatient);

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#0f2b46" />
+    <meta name="theme-color" content="#591724" />
     <title>FractureScore · Research Admin</title>
     <link rel="stylesheet" href="admin-fs38-8.css" />
   </head>
@@ -106,7 +106,7 @@
           </div>
           <div class="filters">
             <div class="field"><label for="libSearch">Search</label><input id="libSearch" type="search" placeholder="Patient or pair ID" autocomplete="off" /></div>
-            <div class="field"><label for="libTimepointFilter">Timepoint</label><select id="libTimepointFilter"><option value="">All timepoints</option></select></div>
+            <div class="field"><label for="libTimepointFilter">Timepoint</label><input id="libTimepointFilter" type="search" placeholder="Any timepoint" autocomplete="off" /></div>
             <div class="field"><label for="libStatusFilter">Assignment</label><select id="libStatusFilter">
               <option value="">All</option>
               <option value="unassigned">Unassigned</option>
@@ -114,7 +114,7 @@
             </select></div>
             <div class="field"><label for="libSort">Sort</label><select id="libSort">
               <option value="patient">Patient, then timepoint</option>
-              <option value="timepoint">Timepoint</option>
+              <option value="timepoint">Timepoint (A–Z)</option>
               <option value="assigned">Surgeons assigned</option>
             </select></div>
             <div class="row">
@@ -142,17 +142,16 @@
             </div>
             <div class="field">
               <label for="upTimepoint">Timepoint (required)</label>
-              <select id="upTimepoint">
-                <option value="">Select timepoint…</option>
-                <option value="Immediate postoperative">Immediate postoperative</option>
-                <option value="2 weeks">2 weeks</option>
-                <option value="6 weeks">6 weeks</option>
-                <option value="3 months">3 months</option>
-                <option value="6 months">6 months</option>
-                <option value="12 months">12 months</option>
-                <option value="__other__">Other…</option>
-              </select>
-              <input id="upTimepointOther" type="text" maxlength="32" autocomplete="off" placeholder="Custom timepoint" hidden />
+              <input id="upTimepoint" type="text" list="upTimepointList" maxlength="32" autocomplete="off" placeholder="e.g. 6 weeks, 3 months, immediate postoperative" />
+              <datalist id="upTimepointList">
+                <option value="Immediate postoperative"></option>
+                <option value="2 weeks"></option>
+                <option value="6 weeks"></option>
+                <option value="3 months"></option>
+                <option value="6 months"></option>
+                <option value="12 months"></option>
+              </datalist>
+              <p class="hint">Type any timepoint label; suggestions are optional.</p>
             </div>
             <div class="field">
               <label for="upPostop">Postoperative day (optional)</label>
