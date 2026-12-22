@@ -102,6 +102,7 @@
           <a href="#panel-reviewers">Reviewers</a>
           <a href="#panel-batch">Assignment batch</a>
           <a href="#panel-export">Staff export</a>
+          <a href="#panel-revised">Revised study</a>
         </nav>
 
         <section id="panel-inventory" class="panel card" aria-labelledby="inventoryHeading">
@@ -603,6 +604,25 @@
               formal).
             </p>
           </div>
+        </section>
+        <section id="panel-revised" class="panel card" aria-labelledby="revisedHeading">
+          <div class="section-head">
+            <h2 id="revisedHeading">Revised study progress and snapshot</h2>
+            <button id="refreshRevisedBtn" type="button">Refresh report</button>
+          </div>
+          <p>
+            Staff-only counts for the revised study (primary matched, reliability and standalone
+            reserve activity) and a reproducible, timestamped snapshot. Reserve activity is reported
+            separately and is never presented as matched-comparison progress. Counts only; no scores,
+            rankings or reserve labels. Collection continues while this report is read.
+          </p>
+          <p id="revisedStatus" class="status" role="status" aria-live="polite"></p>
+          <div id="revisedContent"></div>
+          <p class="muted small">
+            The normalized cortex-level research export is served at
+            <code>/api/admin/revised/export</code> and excludes standalone reserve observations from
+            primary matched analyses by default (each row carries an assignment-category field).
+          </p>
         </section>
       </section>
     </main>

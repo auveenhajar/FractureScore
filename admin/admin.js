@@ -2528,6 +2528,9 @@
         progressStatus: byId("progressStatus"),
         progressContent: byId("progressContent"),
         refreshProgressBtn: byId("refreshProgressBtn"),
+        revisedStatus: byId("revisedStatus"),
+        revisedContent: byId("revisedContent"),
+        refreshRevisedBtn: byId("refreshRevisedBtn"),
         importHeading: byId("importHeading"),
         importDescription: byId("importDescription"),
         importPairForm: byId("importPairForm"),
@@ -3515,6 +3518,7 @@
       function loadDashboardSections() {
         loadSettings();
         loadProgress();
+        loadRevised();
         loadEncounters();
         loadReviewers();
         loadBatches();
@@ -4049,6 +4053,103 @@
           setStatus(
             els.progressStatus,
             "Loaded " + state.progress.length + " reviewer progress row(s) (counts only; no scores or rankings).",
+            "ok"
+          );
+        });
+      }
+
+      // -- Revised study v2 (research_v2) ---------------------------------
+      function revisedCell(value) {
+        if (value === null || value === undefined) return "—";
+        return String(value);
+      }
+
+      function revisedTable(headers, rows) {
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        headers.forEach(function (h) {
+          const th = document.createElement("th");
+          th.textContent = h;
+          headRow.append(th);
+        });
+        thead.append(headRow);
+        table.append(thead);
+        const tbody = document.createElement("tbody");
+        rows.forEach(function (row) {
+          const tr = document.createElement("tr");
+          row.forEach(function (cell) {
+            const td = document.createElement("td");
+            td.textContent = revisedCell(cell);
+            tr.append(td);
+          });
+          tbody.append(tr);
+        });
+        table.append(tbody);
+        return table;
+      }
+
+      function renderRevised(snapshot, progress) {
+        clearNode(els.revisedContent);
+        if (isPlainObject(snapshot)) {
+          els.revisedContent.append(revisedTable(
+            ["A1 matched", "A2 matched", "A3 matched", "Reliability", "Patients", "Pairs", "Reviewers", "Complete seq", "Incomplete seq", "AP-first", "Lateral-first", "Reserve used", "Reserve left"],
+            [[
+              snapshot.a1ComparisonsCompleted, snapshot.a2ComparisonsCompleted,
+              snapshot.a3ComparisonsCompleted, snapshot.reliabilityComparisonsCompleted,
+              snapshot.uniquePatients, snapshot.uniqueRadiographPairs, snapshot.uniqueReviewers,
+              snapshot.completeSequences, snapshot.incompleteSequences,
+              snapshot.apFirstAssignments, snapshot.lateralFirstAssignments,
+              snapshot.reserveConsumed, snapshot.reserveRemaining
+            ]]
+          ));
+          const meta = document.createElement("p");
+          meta.className = "muted";
+          meta.textContent = "Snapshot " + (snapshot.generatedAt || "") + " · sha256 " +
+            String(snapshot.snapshotSha256 || "").slice(0, 16) +
+            "… (reproducible; collection continues).";
+          els.revisedContent.append(meta);
+        }
+        const reviewers = isPlainObject(progress) && Array.isArray(progress.reviewers) ? progress.reviewers : [];
+        if (!reviewers.length) return;
+        els.revisedContent.append(revisedTable(
+          ["Reviewer", "Primary", "Additional", "Primary tasks", "Matched done", "Reliability done", "Reserve used", "Reserve left", "Feasible"],
+          reviewers.map(function (r) {
+            return [
+              r.pseudonymousCode, r.primaryAssignments, r.additionalAssignments,
+              r.primaryTasksCompleted + "/" + r.primaryTasksAssigned,
+              r.matchedComparisonsCompleted, r.reliabilityComparisonsCompleted,
+              r.reserveConsumed, r.reserveRemaining, r.feasible ? "yes" : "no"
+            ];
+          })
+        ));
+      }
+
+      function loadRevised() {
+        const epoch = state.sessionEpoch;
+        setStatus(els.revisedStatus, "Loading revised study report…", "info");
+        return Promise.all([
+          adminFetch("/api/admin/revised/snapshot"),
+          adminFetch("/api/admin/revised/progress")
+        ]).then(function (results) {
+          const snapRes = results[0];
+          if (resultIsStale(snapRes, epoch) || snapRes.status === 401) return;
+          if (!snapRes.ok || snapRes.status === 404) {
+            setStatus(
+              els.revisedStatus,
+              snapRes.status === 404
+                ? "Revised study reporting is not available from this backend."
+                : failureMessage(snapRes),
+              "error"
+            );
+            return;
+          }
+          const snapshot = isPlainObject(snapRes.payload) ? snapRes.payload.snapshot : null;
+          const progress = isPlainObject(results[1].payload) ? results[1].payload.study : null;
+          renderRevised(snapshot, progress);
+          setStatus(
+            els.revisedStatus,
+            "Loaded revised study snapshot and per-reviewer progress (counts only; no scores, rankings or reserve labels).",
             "ok"
           );
         });
@@ -7058,6 +7159,11 @@
       els.refreshProgressBtn.addEventListener("click", function () {
         loadProgress();
       });
+      if (els.refreshRevisedBtn) {
+        els.refreshRevisedBtn.addEventListener("click", function () {
+          loadRevised();
+        });
+      }
       els.importPairForm.addEventListener("submit", submitImportForm);
       [
         ["patient", els.importPatientInput],
